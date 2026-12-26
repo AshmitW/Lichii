@@ -698,7 +698,8 @@ if (ENABLE_NVIDIA_DLSS)
     )
     target_include_directories(video_core PRIVATE "${STREAMLINE_INCLUDE_DIR}")
     target_link_libraries(video_core PRIVATE version wintrust crypt32)
-    target_compile_definitions(video_core PUBLIC EGLANTINE_STREAMLINE)
+    # HAS_DLSSG: DLSS Frame Generation
+    target_compile_definitions(video_core PUBLIC EGLANTINE_STREAMLINE HAS_DLSSG)
     message(STATUS "NVIDIA DLSS through Streamline: ${STREAMLINE_INCLUDE_DIR}")
 endif()
 
