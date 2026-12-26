@@ -44,9 +44,13 @@ preset, so the emulator log reports the request, not proof of the model executed
 DLSS needs a GeForce RTX card, NVIDIA's own driver and an x86-64 build of Lichii.
 The driver brings everything but DLSS itself, so the download button gets a single
 file, `libnvidia-ngx-dlss.so.310.9.16`, from
-[NVIDIA's DLSS repository](https://github.com/NVIDIA/DLSS). To add another version
-yourself, put it in the folder that **Open Folder** shows and keep NVIDIA's file
-name. The newest version there is used.
+[NVIDIA's DLSS repository](https://github.com/NVIDIA/DLSS). To use another version,
+put it in the folder that **Open Folder** shows under NVIDIA's file name, and move
+the old one out of there. The driver doesn't look for the newest.
+
+NVIDIA's driver only opens folders whose path is plain ASCII. If yours has other
+letters, such as é, put the file in another folder and set `EDEN_STREAMLINE_DIR` to
+that folder.
 
 If the log says that Lichii can't load `libnvidia-ngx.so.1`, that part of NVIDIA's
 driver isn't installed. Some distributions have it in a package of its own, such as

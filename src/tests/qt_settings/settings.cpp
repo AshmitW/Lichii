@@ -711,6 +711,15 @@ private slots:
         panel.show();
         QVERIFY(!download->isEnabled());
         QVERIFY(shows(QStringLiteral("Installed · DLSS runtime available")));
+
+        // NVIDIA's driver can't open this one.
+        const std::filesystem::path accented{temp.filePath(QStringLiteral("tést")).toStdString()};
+        std::filesystem::create_directory(accented);
+        std::filesystem::copy(file.fileName().toStdString(), accented);
+        SetEdenPath(EdenPath::StreamlineDir, accented);
+        panel.Refresh();
+        QVERIFY(download->isEnabled());
+        QVERIFY(shows(QStringLiteral("NVIDIA's driver can't open the DLSS folder.")));
 #endif
     }
 

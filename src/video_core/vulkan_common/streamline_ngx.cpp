@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <map>
@@ -16,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -34,7 +34,7 @@ namespace {
 
 // The same as on Windows (streamline.cpp): the driver may key behaviour off it.
 constexpr const char* PROJECT_ID = "8d3e2f9a-6b41-4c7e-9a52-1f0c3b7d5e64";
-// NVIDIA's file name ends in its version, and NGX finds the file by that name.
+// NVIDIA's name for the DLSS file, up to its version. NGX looks for it.
 constexpr std::string_view MODEL_PREFIX = "libnvidia-ngx-dlss.so.";
 
 constexpr std::array PRESET_HINTS{
@@ -70,9 +70,8 @@ struct State {
     bool started{};
     VkDevice device{}; ///< Set while NGX runs on it
     // NGX reads these until it is shut down.
-    std::wstring data_path;
-    std::wstring model_path;
-    std::array<const wchar_t*, 1> model_paths{};
+    std::wstring folder;
+    std::array<const wchar_t*, 1> folders{};
     Ngx::FeatureInfo feature_info{};
     Ngx::Parameters* capabilities{}; ///< Also for the queries, which leave their answers in it
     Ngx::Parameters* parameters{};   ///< Of the features
@@ -97,26 +96,19 @@ void LogFromNgx(const char* message, s32, s32) {
     LOG_INFO(Render_Vulkan, "NGX: {}", text);
 }
 
-using Version = std::array<u32, 4>;
-
-/// Nothing for text that isn't a version, such as the end of an unfinished download's name.
-std::optional<Version> ParseVersion(std::string_view text) {
-    Version version{};
-    for (u32& part : version) {
-        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), part);
-        if (error != std::errc{}) {
-            return std::nullopt;
-        }
-        text.remove_prefix(static_cast<size_t>(end - text.data()));
-        if (text.empty()) {
-            return version;
-        }
-        if (text.front() != '.') {
-            return std::nullopt;
-        }
-        text.remove_prefix(1);
+/// How NGX gets a folder. It looks behind links and only opens ASCII paths, so there is nothing for
+/// a folder with other letters.
+std::optional<std::wstring> NgxPath(const std::filesystem::path& folder) {
+    std::error_code ec;
+    std::filesystem::path real = std::filesystem::weakly_canonical(folder, ec);
+    if (ec) {
+        real = folder;
     }
-    return std::nullopt;
+    const std::string& path = real.native();
+    if (std::ranges::any_of(path, [](char letter) { return static_cast<u8>(letter) > 0x7F; })) {
+        return std::nullopt;
+    }
+    return std::wstring{path.begin(), path.end()};
 }
 
 /// Why NGX has no DLSS for the device it runs on, for the log.
@@ -141,8 +133,7 @@ std::string UnavailableReason(const Ngx::Parameters& capabilities) {
 }
 
 FeatureSettings SettingsFor(const sl::DLSSOptions& options, const sl::Constants& constants) {
-    // Streamline turns auto exposure on when it is given no exposure texture, which Lichii has
-    // none.
+    // Lichii has no exposure texture to give, and Streamline turns auto exposure on then.
     s32 flags = Ngx::MOTION_AT_RENDER_SIZE | Ngx::AUTO_EXPOSURE;
     if (options.colorBuffersHDR == sl::eTrue) {
         flags |= Ngx::HDR_COLOR;
@@ -415,35 +406,38 @@ DlssFiles FindDlssFiles() {
         folders.insert(folders.begin(), folder);
     }
     for (const std::filesystem::path& folder : folders) {
-        Version newest{};
         std::error_code ec;
         for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
             const std::string name = Common::FS::PathToUTF8String(entry.path().filename());
             if (!name.starts_with(MODEL_PREFIX)) {
                 continue;
             }
-            const std::string version_text = name.substr(MODEL_PREFIX.size());
-            if (const auto version = ParseVersion(version_text); version && *version > newest) {
-                newest = *version;
+            // What a download that was cut short leaves has more than digits and points. NGX tries
+            // the names in the order of their text, 310.9 before 310.10.
+            const std::string version = name.substr(MODEL_PREFIX.size());
+            if (version.find_first_not_of("0123456789.") == std::string::npos &&
+                version > files.model_version) {
                 files.folder = folder;
                 files.model = entry.path();
-                files.model_version = version_text;
+                files.model_version = version;
             }
         }
         if (!files.model.empty()) {
             break;
         }
     }
+    files.unusable_folder = !NgxPath(files.folder);
     return files;
 }
 
 bool Start(void*) {
+    if (!Settings::values.nvidia_dlss.GetValue()) {
+        Stop(); // after a renderer that never got its device
+        return false;
+    }
     State& state = GetState();
     if (state.started) {
         return true;
-    }
-    if (!Settings::values.nvidia_dlss.GetValue()) {
-        return false;
     }
     if (!state.ngx) {
         state.ngx = Ngx::Load();
@@ -499,20 +493,25 @@ bool AttachDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice devic
         return false;
     };
     const DlssFiles files = FindDlssFiles();
-    state.data_path = UserFolder().wstring();
-    state.model_path = files.folder.wstring();
-    state.model_paths = {state.model_path.c_str()};
+    std::optional<std::wstring> folder = NgxPath(files.folder);
+    if (!folder) {
+        return fail(
+            fmt::format("NVIDIA's driver can't open {}, whose real path has letters outside ASCII",
+                        Common::FS::PathToUTF8String(files.folder)));
+    }
+    state.folder = std::move(*folder);
+    state.folders = {state.folder.c_str()};
     state.feature_info = {
-        .paths = state.model_paths.data(),
-        .path_count = static_cast<u32>(state.model_paths.size()),
+        .paths = state.folders.data(),
+        .path_count = static_cast<u32>(state.folders.size()),
         .log = LogLevel() > 0 ? LogFromNgx : nullptr,
         .log_level = std::clamp(LogLevel(), 0, 2),
         .log_only_to_callback = true,
     };
     if (const Ngx::Result result =
-            state.ngx->init(PROJECT_ID, Ngx::CUSTOM_ENGINE, "1.0", state.data_path.c_str(),
-                            instance, physical, device, dld.vkGetInstanceProcAddr,
-                            dld.vkGetDeviceProcAddr, Ngx::SDK_VERSION, &state.feature_info);
+            state.ngx->init(PROJECT_ID, Ngx::CUSTOM_ENGINE, "1.0", state.folder.c_str(), instance,
+                            physical, device, dld.vkGetInstanceProcAddr, dld.vkGetDeviceProcAddr,
+                            Ngx::SDK_VERSION, &state.feature_info);
         !Ngx::Succeeded(result)) {
         return fail(fmt::format("NGX didn't start ({:#x})", result));
     }

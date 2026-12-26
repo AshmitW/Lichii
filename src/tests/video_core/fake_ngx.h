@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <functional>
 #include <map>
 #include <string>
 #include <variant>
@@ -33,8 +34,10 @@ struct FakeNgx {
     Vulkan::Ngx::Result create_result = 1;
     Vulkan::Ngx::Result evaluate_result = 1;
     int available = 1;
+    std::function<void()> releasing; ///< Called before a feature goes
 
     // What it was given
+    u32 questions{}; ///< For its extensions, which comes before everything else
     u32 starts{};
     u32 shutdowns{};
     std::wstring data_path;

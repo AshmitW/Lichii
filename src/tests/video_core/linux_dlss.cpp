@@ -81,13 +81,22 @@ public:
 
 private:
     Tests::FakeNgx* fake{};
-    Tests::TempDir folder{"lichii-dlss-tést"};
+    Tests::TempDir folder{"lichii-dlss"};
     std::filesystem::path previous_folder = Common::FS::GetEdenPath(EdenPath::StreamlineDir);
 };
 
 void Touch(const std::filesystem::path& file) {
     std::ofstream{file} << "DLSS";
 }
+
+struct StreamlineDir {
+    explicit StreamlineDir(const std::filesystem::path& folder) {
+        setenv("EDEN_STREAMLINE_DIR", folder.c_str(), 1);
+    }
+    ~StreamlineDir() {
+        unsetenv("EDEN_STREAMLINE_DIR");
+    }
+};
 
 /// The renderer's upscaler on the stand-in, with the images of a game's frame.
 class Upscaling {
@@ -269,44 +278,71 @@ TEST_CASE("DLSS is available on Linux when the driver's NGX has it", "[linux_dls
     CHECK(driver->parameters == 0);
 }
 
-TEST_CASE("NGX looks for DLSS in the user's folder, whatever letters its path has",
-          "[linux_dlss]") {
+TEST_CASE("NGX looks for DLSS in the user's folder", "[linux_dlss]") {
     const FakeDriver driver;
     REQUIRE(Streamline::Start(nullptr));
     const VulkanTestDevice test;
-    const std::wstring folder = driver.Folder().wstring();
-    REQUIRE(folder.find(L"tést") != std::wstring::npos);
+    const std::wstring folder = std::filesystem::canonical(driver.Folder()).wstring();
     CHECK(driver->paths == std::vector{folder});
     CHECK(driver->data_path == folder);
 }
 
-TEST_CASE("The newest DLSS file under NVIDIA's name is the one found", "[linux_dlss]") {
-    const FakeDriver driver;
-    CHECK(Streamline::FindDlssFiles().model.empty());
-    CHECK(Streamline::FindDlssFiles().folder == driver.Folder());
-
-    Touch(driver.Folder() / "libnvidia-ngx-dlss.so.310.11.0.download"); // cut short
-    Touch(driver.Folder() / "libnvidia-ngx-dlssg.so.310.11.0");         // frame generation
-    CHECK(Streamline::FindDlssFiles().model.empty());
-
-    Touch(driver.Folder() / "libnvidia-ngx-dlss.so.310.9.16");
-    Touch(driver.Folder() / "libnvidia-ngx-dlss.so.310.10.0");
-    CHECK(Streamline::FindDlssFiles().model == driver.Folder() / "libnvidia-ngx-dlss.so.310.10.0");
-    CHECK(Streamline::FindDlssFiles().model_version == "310.10.0");
-}
-
-TEST_CASE("DLSS can come from EDEN_STREAMLINE_DIR, and NGX still writes to the user's folder",
-          "[linux_dlss]") {
+TEST_CASE("NGX looks for DLSS in EDEN_STREAMLINE_DIR first", "[linux_dlss]") {
     const FakeDriver driver;
     const Tests::TempDir other{"lichii-dlss-other"};
     Touch(driver.Folder() / "libnvidia-ngx-dlss.so.310.9.16");
     Touch(other / "libnvidia-ngx-dlss.so.310.5.0");
-    setenv("EDEN_STREAMLINE_DIR", other.Path().c_str(), 1);
+    const StreamlineDir variable{other.Path()};
     REQUIRE(Streamline::Start(nullptr));
     const VulkanTestDevice test;
-    unsetenv("EDEN_STREAMLINE_DIR");
-    CHECK(driver->paths == std::vector{other.Path().wstring()});
-    CHECK(driver->data_path == driver.Folder().wstring());
+    CHECK(driver->paths == std::vector{std::filesystem::canonical(other.Path()).wstring()});
+}
+
+TEST_CASE("DLSS stays off in a folder that NVIDIA's driver can't open", "[linux_dlss]") {
+    const FakeDriver driver;
+    const Tests::TempDir accented{"lichii-dlss-tést"};
+    Touch(accented / "libnvidia-ngx-dlss.so.310.9.16");
+    std::filesystem::path folder = accented.Path();
+    SECTION("itself") {}
+    SECTION("behind a link") {
+        folder = driver.Folder() / "link";
+        std::filesystem::create_directory_symlink(accented.Path(), folder);
+    }
+    const StreamlineDir variable{folder};
+    CHECK(Streamline::FindDlssFiles().unusable_folder);
+    REQUIRE(Streamline::Start(nullptr));
+    const VulkanTestDevice test;
+    CHECK_FALSE(Streamline::IsDlssAvailable());
+    CHECK(driver->starts == 0);
+}
+
+TEST_CASE("DLSS runs from a link whose own name NVIDIA's driver can't open", "[linux_dlss]") {
+    const FakeDriver driver;
+    const Tests::TempDir plain{"lichii-dlss-plain"};
+    Touch(plain / "libnvidia-ngx-dlss.so.310.9.16");
+    std::filesystem::create_directory_symlink(plain.Path(), driver.Folder() / "tést");
+    const StreamlineDir variable{driver.Folder() / "tést"};
+    CHECK_FALSE(Streamline::FindDlssFiles().unusable_folder);
+    REQUIRE(Streamline::Start(nullptr));
+    const VulkanTestDevice test;
+    CHECK(Streamline::IsDlssAvailable());
+    CHECK(driver->paths == std::vector{std::filesystem::canonical(plain.Path()).wstring()});
+}
+
+TEST_CASE("Of several DLSS files, the one that NGX takes is found", "[linux_dlss]") {
+    const FakeDriver driver;
+    CHECK(Streamline::FindDlssFiles().model.empty());
+    CHECK(Streamline::FindDlssFiles().folder == driver.Folder());
+
+    Touch(driver.Folder() / "libnvidia-ngx-dlss.so.310.9.16.kJ3xQa"); // a download cut short
+    Touch(driver.Folder() / "libnvidia-ngx-dlssg.so.310.11.0");       // frame generation
+    CHECK(Streamline::FindDlssFiles().model.empty());
+
+    // It compares the names as text.
+    Touch(driver.Folder() / "libnvidia-ngx-dlss.so.310.10.0");
+    Touch(driver.Folder() / "libnvidia-ngx-dlss.so.310.9.16");
+    CHECK(Streamline::FindDlssFiles().model == driver.Folder() / "libnvidia-ngx-dlss.so.310.9.16");
+    CHECK(Streamline::FindDlssFiles().model_version == "310.9.16");
 }
 
 TEST_CASE("DLSS stays off when the driver's NGX doesn't have it", "[linux_dlss]") {
@@ -338,8 +374,17 @@ TEST_CASE("NGX is left alone on a device without its extensions", "[linux_dlss]"
     CHECK(driver->starts == 0);
 }
 
-TEST_CASE("NGX isn't loaded while the DLSS setting is off", "[linux_dlss]") {
+TEST_CASE("NGX is left alone while the DLSS setting is off", "[linux_dlss]") {
     const FakeDriver driver;
+    Settings::values.nvidia_dlss.SetValue(false);
+    CHECK_FALSE(Streamline::Start(nullptr));
+    CHECK_FALSE(Streamline::WantsDevice());
+    CHECK(driver->questions == 0);
+}
+
+TEST_CASE("DLSS can be turned off after a renderer that never got a device", "[linux_dlss]") {
+    const FakeDriver driver;
+    REQUIRE(Streamline::Start(nullptr));
     Settings::values.nvidia_dlss.SetValue(false);
     CHECK_FALSE(Streamline::Start(nullptr));
     CHECK_FALSE(Streamline::WantsDevice());
@@ -482,6 +527,27 @@ TEST_CASE("A DLSS feature serves every frame until what it was made for changes"
     run(4, 1);
 }
 
+TEST_CASE("The GPU is done with a DLSS feature before it goes", "[linux_dlss]") {
+    Upscaling dlss;
+    REQUIRE(dlss.upscaler.Upscale(dlss.OcarinaFrame()));
+    const u64 first_frame = dlss.scheduler.CurrentTick();
+    std::optional<bool> done;
+    dlss.driver->releasing = [&] { done = dlss.scheduler.IsFree(first_frame); };
+    auto frame = dlss.OcarinaFrame();
+    SECTION("for another preset") {
+        Upscaling::Choose(Quality::Automatic, Preset::K);
+    }
+    SECTION("for another output size") {
+        frame.upscale_size = {1706, 960};
+    }
+    SECTION("for reversed depth") {
+        frame.depth_inverted = true;
+    }
+    REQUIRE(dlss.Run(frame));
+    dlss.driver->releasing = {};
+    CHECK(done == true);
+}
+
 TEST_CASE("DLSS gives up for the session when NGX fails", "[linux_dlss]") {
     Upscaling dlss;
     SECTION("making the feature") {
@@ -521,7 +587,8 @@ TEST_CASE("NVIDIA's driver says whether it has DLSS", "[.nvidia_dlss]") {
         REQUIRE(Streamline::Start(nullptr));
         const VulkanTestDevice test;
         INFO(test.device->GetModelName());
-        CHECK(Streamline::IsDlssAvailable() == !Streamline::FindDlssFiles().model.empty());
+        const auto files = Streamline::FindDlssFiles();
+        CHECK(Streamline::IsDlssAvailable() == (!files.model.empty() && !files.unusable_folder));
     }
     CHECK_FALSE(Streamline::IsDlssAvailable());
     Settings::values.nvidia_dlss.SetValue(false);

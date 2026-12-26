@@ -160,6 +160,7 @@ NGX_EXPORT Result NVSDK_NGX_VULKAN_RequiredExtensions(u32* instance_count,
                                                       const char*** instance_names,
                                                       u32* device_count,
                                                       const char*** device_names) {
+    ++fake.questions;
     *instance_count = 0;
     *instance_names = nullptr;
     *device_count = static_cast<u32>(fake.device_extensions.size());
@@ -224,6 +225,9 @@ NGX_EXPORT Result NVSDK_NGX_VULKAN_CreateFeature1(VkDevice, VkCommandBuffer, u32
 }
 
 NGX_EXPORT Result NVSDK_NGX_VULKAN_ReleaseFeature(Feature* handle) {
+    if (fake.releasing) {
+        fake.releasing();
+    }
     --fake.features;
     delete handle;
     return SUCCESS;

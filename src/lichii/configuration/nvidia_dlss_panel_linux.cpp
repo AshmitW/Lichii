@@ -53,6 +53,13 @@ QString PathText(const std::filesystem::path& path) {
     return QString::fromStdString(Common::FS::PathToUTF8String(path));
 }
 
+QString UnusableFolder(const std::filesystem::path& folder) {
+    return Tr("NVIDIA's driver can't open this folder, because its path has letters outside ASCII, "
+              "such as é: %1\nMove Lichii's user folder, or put NVIDIA's file in another folder "
+              "and set EDEN_STREAMLINE_DIR to it.")
+        .arg(PathText(folder));
+}
+
 /// GETs one file of NVIDIA's repository. Empty with `error` set on failure.
 std::optional<std::string> Fetch(const char* entry, std::string& error,
                                  const std::function<bool(u64)>& progress = {}) {
@@ -134,18 +141,24 @@ void NvidiaDlssPanel::showEvent(QShowEvent* event) {
 void NvidiaDlssPanel::Refresh() {
     using GraphicsPanel::Tone;
     const Streamline::DlssFiles files = Streamline::FindDlssFiles();
-    const bool ready = !files.model.empty();
-    const QString details =
-        ready ? Tr("Ready. Found DLSS %1. DLSS and the settings below apply only when a game uses "
-                   "its own DLSS. While DLSS runs, the status bar shows DLSS, its mode and its "
-                   "preset.")
-                    .arg(QString::fromStdString(files.model_version))
-              : Tr("One file needed: NVIDIA DLSS (%1). Until then, games use AMD FSR 3.1.")
-                    .arg(QString::fromLatin1(MODEL_FILE));
-    status->SetMessage(ready ? Tr("Installed · DLSS runtime available")
-                             : Tr("NVIDIA DLSS runtime missing."),
-                       ready ? Tone::Ready : Tone::Warning,
-                       details + QLatin1Char('\n') + Tr("Folder: %1").arg(PathText(files.folder)));
+    const bool ready = !files.model.empty() && !files.unusable_folder;
+    if (files.unusable_folder) {
+        status->SetMessage(Tr("NVIDIA's driver can't open the DLSS folder."), Tone::Warning,
+                           UnusableFolder(files.folder));
+    } else {
+        const QString details =
+            ready
+                ? Tr("Ready. Found DLSS %1. DLSS and the settings below apply only when a game "
+                     "uses its own DLSS. While DLSS runs, the status bar shows DLSS, its mode and "
+                     "its preset.")
+                      .arg(QString::fromStdString(files.model_version))
+                : Tr("One file needed: NVIDIA DLSS (%1). Until then, games use AMD FSR 3.1.")
+                      .arg(QString::fromLatin1(MODEL_FILE));
+        status->SetMessage(
+            ready ? Tr("Installed · DLSS runtime available") : Tr("NVIDIA DLSS runtime missing."),
+            ready ? Tone::Ready : Tone::Warning,
+            details + QLatin1Char('\n') + Tr("Folder: %1").arg(PathText(files.folder)));
+    }
     download_button->setEnabled(!ready);
 }
 
@@ -155,6 +168,11 @@ void NvidiaDlssPanel::SetFrameGenWanted(bool wanted) {
 }
 
 void NvidiaDlssPanel::Download() {
+    if (const Streamline::DlssFiles files = Streamline::FindDlssFiles(); files.unusable_folder) {
+        GraphicsPanel::ShowResult(this, Tr("NVIDIA DLSS"), UnusableFolder(files.folder),
+                                  GraphicsPanel::Tone::Error);
+        return;
+    }
     const std::filesystem::path folder = Streamline::UserFolder();
     const auto fail = [this](const std::string& error) {
         LOG_ERROR(Frontend, "NVIDIA DLSS download failed: {}", error);

@@ -192,7 +192,7 @@ driver, `libnvidia-ngx.so.1`, and gives NGX what Streamline's DLSS plugin gives 
 x86_64 builds enable `ENABLE_NVIDIA_DLSS` by default as well and use the same Streamline headers.
 `vulkan_common/ngx.h` declares the part of NGX that is used, so NVIDIA's NGX headers aren't needed.
 DLSS itself is `libnvidia-ngx-dlss.so.<version>` in `EDEN_STREAMLINE_DIR` or the user `streamline`
-directory, under NVIDIA's name, by which NGX finds it. The Graphics panel downloads the file from a
+directory, under NVIDIA's name, by which NGX finds it. The folder's path must be ASCII. The Graphics panel downloads the file from a
 pinned commit of NVIDIA/DLSS after showing its license, and checks its size and SHA-256.
 `EDEN_NX2_DLSS_LOG=1` puts NGX's own messages in the log. DLSS Frame Generation (`HAS_DLSSG`) is
 Windows only.

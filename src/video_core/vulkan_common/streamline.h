@@ -22,6 +22,7 @@ namespace Vulkan::Streamline {
 /// NVIDIA's files DLSS needs, as found on this PC. Paths are empty when missing.
 struct DlssFiles {
     std::filesystem::path folder;     ///< Where the loader is, or where it should go
+    bool unusable_folder{};           ///< NVIDIA's Linux driver can't open the folder
     std::filesystem::path interposer; ///< sl.interposer.dll (Streamline's loader)
     std::filesystem::path model;      ///< nvngx_dlss.dll next to the loader
     std::filesystem::path app_model;  ///< Newest DLSS the NVIDIA app downloaded
