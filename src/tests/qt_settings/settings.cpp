@@ -44,6 +44,7 @@
 #include "input_common/drivers/keyboard.h"
 #include "input_common/main.h"
 #include "lichii/automatic_reports_dialog.h"
+#include "lichii/bootmanager.h"
 #include "lichii/bug_report_dialog.h"
 #include "lichii/bug_report_privacy_dialog.h"
 #include "lichii/hotkeys.h"
@@ -51,7 +52,9 @@
 #include "lichii/multiplayer/state.h"
 #include "lichii/util/controller_navigation.h"
 #include "lichii/configuration/configure_audio.h"
+#include "lichii/configuration/configure_input_player.h"
 #include "lichii/configuration/configure_touch_from_button.h"
+#include "lichii/configuration/input_profiles.h"
 #include "lichii/configuration/shared_widget.h"
 #include "lichii/spotlight/big_picture.h"
 #include "lichii/spotlight/fullscreen_hint.h"
@@ -67,6 +70,10 @@
 
 bool MultiplayerState::OnCloseRoom() {
     return true;
+}
+
+InputCommon::MouseButton GRenderWindow::QtButtonToMouseButton(Qt::MouseButton) {
+    return {};
 }
 
 namespace {
@@ -302,6 +309,39 @@ private slots:
         const auto buttons = dialog.GetMaps().front().buttons;
         QCOMPARE(buttons.size(), std::size_t{1});
         QCOMPARE(Common::ParamPackage{buttons.front()}.Get("code", 0), int{Qt::Key_C});
+    }
+
+    void ControlsShowsNoKeyAsNotSet() {
+        InputCommon::InputSubsystem input;
+        input.Initialize();
+        SCOPE_EXIT {
+            input.Shutdown();
+        };
+        auto& players = Settings::values.players.GetValue();
+        const auto old_players = players;
+        SCOPE_EXIT {
+            players = old_players;
+        };
+        Core::System system;
+        auto* const controller =
+            system.HIDCore().GetEmulatedController(Core::HID::NpadIdType::Player1);
+        const auto bind = [&](Settings::NativeButton::Values button, int key) {
+            controller->SetButtonParam(
+                button, Common::ParamPackage{InputCommon::GenerateKeyboardParam(key)});
+        };
+        bind(Settings::NativeButton::A, Qt::Key_C);
+        bind(Settings::NativeButton::Home, 0);
+        bind(Settings::NativeButton::Screenshot, 0);
+
+        InputProfiles profiles;
+        QWidget parent;
+        ConfigureInputPlayer page(&parent, 0, nullptr, &input, &profiles, system.HIDCore(), false);
+        const auto label = [&](const char* name) {
+            return page.findChild<QPushButton*>(QLatin1String(name))->text();
+        };
+        QCOMPARE(label("buttonA"), QStringLiteral("C"));
+        QCOMPARE(label("buttonHome"), QStringLiteral("[not set]"));
+        QCOMPARE(label("buttonScreenshot"), QStringLiteral("[not set]"));
     }
 
     void BigPictureDefaults() {
