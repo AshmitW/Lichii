@@ -50,6 +50,7 @@
 #include "lichii/multiplayer/state.h"
 #include "lichii/util/controller_navigation.h"
 #include "lichii/configuration/configure_audio.h"
+#include "lichii/configuration/nvidia_dlss_panel.h"
 #include "lichii/configuration/shared_widget.h"
 #include "lichii/spotlight/big_picture.h"
 #include "lichii/spotlight/fullscreen_hint.h"
@@ -676,6 +677,40 @@ private slots:
         label.setStyleSheet(QStringLiteral("font: 600 13px \"Lexend\";"));
         label.ensurePolished();
         verify_fallback(label.font(), QStringLiteral("Lexend"));
+#endif
+    }
+
+    void LinuxDlssPanelFindsTheFile() {
+#if !defined(EGLANTINE_STREAMLINE) || !defined(__linux__)
+        QSKIP("NVIDIA DLSS on Linux only");
+#else
+        using namespace Common::FS;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto old_folder = GetEdenPath(EdenPath::StreamlineDir);
+        std::filesystem::create_directories(old_folder);
+        SetEdenPath(EdenPath::StreamlineDir, temp.path().toStdString());
+        SCOPE_EXIT {
+            SetEdenPath(EdenPath::StreamlineDir, old_folder);
+        };
+        NvidiaDlssPanel panel(nullptr);
+        panel.show();
+        const auto shows = [&panel](const QString& text) {
+            const auto labels = panel.findChildren<QLabel*>();
+            return std::ranges::find(labels, text, &QLabel::text) != labels.end();
+        };
+        const auto* const download = FindButton(panel, QStringLiteral("Download"));
+        QVERIFY(download && download->isEnabled());
+        QVERIFY(shows(QStringLiteral("NVIDIA DLSS runtime missing.")));
+        // The Graphics page puts the quality and preset choices here.
+        QVERIFY(panel.findChild<QVBoxLayout*>(QStringLiteral("dlssRuntimeOptions")));
+
+        QFile file(temp.filePath(QStringLiteral("libnvidia-ngx-dlss.so.310.9.16")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        panel.hide();
+        panel.show();
+        QVERIFY(!download->isEnabled());
+        QVERIFY(shows(QStringLiteral("Installed · DLSS runtime available")));
 #endif
     }
 
