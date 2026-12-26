@@ -10,6 +10,8 @@ add_executable(qt_settings_tests
     ../../lichii/hotkeys.cpp
     ../../lichii/configuration/configuration_shared.cpp
     ../../lichii/configuration/configure_audio.cpp
+    ../../lichii/configuration/configure_touch_from_button.cpp
+    ../../lichii/configuration/configure_touch_widget.h
     ../../lichii/configuration/shared_widget.cpp
     ../../lichii/game/artwork_image.cpp
     ../../lichii/game/search_field.cpp

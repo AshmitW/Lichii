@@ -12,6 +12,7 @@
 #include <QGlyphRun>
 #include <QHBoxLayout>
 #include <QHelpEvent>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -50,6 +51,7 @@
 #include "lichii/multiplayer/state.h"
 #include "lichii/util/controller_navigation.h"
 #include "lichii/configuration/configure_audio.h"
+#include "lichii/configuration/configure_touch_from_button.h"
 #include "lichii/configuration/shared_widget.h"
 #include "lichii/spotlight/big_picture.h"
 #include "lichii/spotlight/fullscreen_hint.h"
@@ -280,6 +282,26 @@ private slots:
         input.GetKeyboard()->PressKey(0);
         QCOMPARE(activated.size(), 0);
         QVERIFY(!controller.GetHomeButtons().home.Value());
+    }
+
+    void TouchMappingRefusesUnnamedKey() {
+        InputCommon::InputSubsystem input;
+        input.Initialize();
+        SCOPE_EXIT {
+            input.Shutdown();
+        };
+        const std::vector maps{Settings::TouchFromButtonMap{"default", {}}};
+        QWidget parent;
+        ConfigureTouchFromButton dialog(&parent, maps, &input);
+        dialog.NewBinding({10, 20});
+        for (const int key : {0, int{Qt::Key_C}}) {
+            QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+            QCoreApplication::sendEvent(&dialog, &press);
+        }
+        dialog.ApplyConfiguration();
+        const auto buttons = dialog.GetMaps().front().buttons;
+        QCOMPARE(buttons.size(), std::size_t{1});
+        QCOMPARE(Common::ParamPackage{buttons.front()}.Get("code", 0), int{Qt::Key_C});
     }
 
     void BigPictureDefaults() {
