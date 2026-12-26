@@ -1,9 +1,10 @@
 # NVIDIA DLSS presets and quality
 
-On Windows, enable NVIDIA DLSS in Graphics, then select a quality mode and model
-preset. Apply or OK updates these two choices while playing. The master DLSS
-checkbox still takes effect when a game starts. These controls apply only to the
-supported game-upscaler replacements, not every game or the window scaling filter.
+On Windows or [Linux](#linux), enable NVIDIA DLSS in Graphics, then select a
+quality mode and model preset. Apply or OK updates these two choices while playing.
+The master DLSS checkbox still takes effect when a game starts. These controls apply
+only to the supported game-upscaler replacements, not every game or the window
+scaling filter.
 
 ## Checking that DLSS runs
 
@@ -31,12 +32,27 @@ and 30 GPUs without native FP8 support. K is a useful alternative on those cards
 J can reduce ghosting compared with K at the expense of more flicker. If Fire
 Emblem: Fortune's Weave shows horizontal lines with L/M at 2x, try K.
 
-No NVIDIA DLL ships with Lichii. The Graphics download button obtains Streamline
-2.14.16 and DLSS 310.9.16 from NVIDIA after license acceptance. That runtime supports
-all the listed presets. L/M need DLSS 310.5 or newer; replace an older locally
+No NVIDIA library ships with Lichii. The Graphics download button obtains DLSS
+310.9.16, and on Windows Streamline 2.14.16, from NVIDIA after license acceptance.
+That runtime supports all the listed presets. L/M need DLSS 310.5 or newer; replace an older locally
 installed runtime with NVIDIA's current files. The panel reports the discovered
 versions. NVIDIA app overrides and downloaded models can supersede the requested
 preset, so the emulator log reports the request, not proof of the model executed.
+
+## Linux
+
+DLSS needs a GeForce RTX card, NVIDIA's own driver and an x86-64 build of Lichii.
+The driver brings everything but DLSS itself, so the download button gets a single
+file, `libnvidia-ngx-dlss.so.310.9.16`, from
+[NVIDIA's DLSS repository](https://github.com/NVIDIA/DLSS). To add another version
+yourself, put it in the folder that **Open Folder** shows and keep NVIDIA's file
+name. The newest version there is used.
+
+If the log says that Lichii can't load `libnvidia-ngx.so.1`, that part of NVIDIA's
+driver isn't installed. Some distributions have it in a package of its own, such as
+Debian's `libnvidia-ngx1`.
+
+DLSS Frame Generation is only available on Windows.
 
 ## Quality modes
 
