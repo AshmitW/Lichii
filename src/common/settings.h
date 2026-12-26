@@ -424,7 +424,7 @@ struct Values {
                                                   Specialization::Scalar,
                                                   true,
                                                   false};
-    // NVIDIA DLSS (through NVIDIA Streamline) in place of a game's DLSS.
+    // NVIDIA DLSS in place of a game's DLSS.
     SwitchableSetting<bool> nvidia_dlss{linkage, false, "nvidia_dlss", Category::Renderer};
     SwitchableSetting<NvidiaDlssQuality> nvidia_dlss_quality{linkage,
                                                              NvidiaDlssQuality::Automatic,
