@@ -52,6 +52,10 @@ If the log says that Lichii can't load `libnvidia-ngx.so.1`, that part of NVIDIA
 driver isn't installed. Some distributions have it in a package of its own, such as
 Debian's `libnvidia-ngx1`.
 
+NVIDIA's driver only downloads newer DLSS versions by itself if you allow it: its
+updater, `nvidia-ngx-updater`, does nothing unless `allow_ngx_updater` is `true` in
+NVIDIA's `nvidia-ngx-conf.json`. The driver's README describes that file.
+
 DLSS Frame Generation is only available on Windows.
 
 ## Quality modes
