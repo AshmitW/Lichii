@@ -261,6 +261,27 @@ private slots:
         }
     }
 
+    void UnnamedKeyPressesNoButton() {
+        InputCommon::InputSubsystem input;
+        input.Initialize();
+        SCOPE_EXIT {
+            input.Shutdown();
+        };
+        Core::HID::EmulatedController controller(Core::HID::NpadIdType::Player1);
+        // Settings files store the default keyboard binding of Home and Screenshot like this.
+        const Common::ParamPackage no_key{"engine:keyboard,code:0,toggle:0"};
+        controller.SetButtonParam(Settings::NativeButton::Home, no_key);
+        controller.SetButtonParam(Settings::NativeButton::Screenshot, no_key);
+        ControllerShortcut shortcut(&controller);
+        shortcut.SetKey(std::string("Screenshot"));
+        QSignalSpy activated(&shortcut, &ControllerShortcut::Activated);
+
+        // Qt reports a key it has no name for as 0.
+        input.GetKeyboard()->PressKey(0);
+        QCOMPARE(activated.size(), 0);
+        QVERIFY(!controller.GetHomeButtons().home.Value());
+    }
+
     void BigPictureDefaults() {
         QVERIFY(!UISettings::values.big_picture_mode.GetDefault());
         const auto& hotkeys = UISettings::default_hotkeys;
