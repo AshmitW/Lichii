@@ -103,6 +103,7 @@ private:
     VkExtent2D render_extent{};
     VkExtent2D upscale_extent{};
     bool hdr_input = true;
+    bool depth_inverted = true;
     Settings::NvidiaDlssQuality quality_mode{};
     Settings::NvidiaDlssPreset model_preset{};
     Settings::NvidiaDlssQuality evaluated_mode{}; ///< Recorded on the scheduler's worker

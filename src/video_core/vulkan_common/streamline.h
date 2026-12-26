@@ -3,7 +3,8 @@
 
 // NVIDIA DLSS through NVIDIA Streamline. Only Streamline's MIT-licensed
 // headers are built in: NVIDIA's DLLs are loaded at run time from the user's PC, and none ship
-// with the emulator.
+// with the emulator. Linux has no Streamline: there, streamline_ngx.cpp does this with the NGX
+// library of NVIDIA's driver.
 
 #pragma once
 

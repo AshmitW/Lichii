@@ -673,11 +673,12 @@ if (ANDROID AND ARCHITECTURE_arm64)
     target_link_libraries(video_core PRIVATE adrenotools)
 endif()
 
-# NVIDIA DLSS through NVIDIA Streamline, in place of a game's DLSS (before FSR 3.1) when the
-# setting is on. Only Streamline's MIT-licensed headers are compiled in and nothing of NVIDIA's is
-# linked or copied: sl.interposer.dll and the DLSS plugins are loaded at run time from the user's PC.
-cmake_dependent_option(ENABLE_NVIDIA_DLSS "Enable NVIDIA DLSS through NVIDIA Streamline" ON
-                       "MSVC AND ARCHITECTURE_x86_64" OFF)
+# NVIDIA DLSS in place of a game's DLSS (before FSR 3.1) when the setting is on: through NVIDIA
+# Streamline on Windows, and on Linux, which has no Streamline, through the NGX library of NVIDIA's
+# driver (vulkan_common/streamline_ngx.cpp). Only Streamline's MIT-licensed headers are compiled in
+# and nothing of NVIDIA's is linked or copied: its libraries are loaded at run time from the user's PC.
+cmake_dependent_option(ENABLE_NVIDIA_DLSS "Enable NVIDIA DLSS" ON
+                       "MSVC OR LINUX;ARCHITECTURE_x86_64" OFF)
 set(EGLANTINE_STREAMLINE_SDK "" CACHE PATH
     "NVIDIA Streamline SDK directory for its headers (empty: download them)")
 if (ENABLE_NVIDIA_DLSS)
@@ -690,17 +691,29 @@ if (ENABLE_NVIDIA_DLSS)
     target_sources(video_core PRIVATE
         renderer_vulkan/vk_streamline_dlss.cpp
         renderer_vulkan/vk_streamline_dlss.h
-        vulkan_common/streamline.cpp
         vulkan_common/streamline.h
         vulkan_common/streamline_api.h
         vulkan_common/streamline_frame_gen.cpp
         vulkan_common/streamline_frame_gen.h
     )
-    target_include_directories(video_core PRIVATE "${STREAMLINE_INCLUDE_DIR}")
-    target_link_libraries(video_core PRIVATE version wintrust crypt32)
-    # HAS_DLSSG: DLSS Frame Generation
-    target_compile_definitions(video_core PUBLIC EGLANTINE_STREAMLINE HAS_DLSSG)
-    message(STATUS "NVIDIA DLSS through Streamline: ${STREAMLINE_INCLUDE_DIR}")
+    target_compile_definitions(video_core PUBLIC EGLANTINE_STREAMLINE)
+    if (WIN32)
+        target_sources(video_core PRIVATE vulkan_common/streamline.cpp)
+        target_include_directories(video_core PRIVATE "${STREAMLINE_INCLUDE_DIR}")
+        target_link_libraries(video_core PRIVATE version wintrust crypt32)
+        # DLSS Frame Generation
+        target_compile_definitions(video_core PUBLIC HAS_DLSSG)
+        message(STATUS "NVIDIA DLSS through Streamline: ${STREAMLINE_INCLUDE_DIR}")
+    else()
+        target_sources(video_core PRIVATE
+            vulkan_common/ngx.cpp
+            vulkan_common/ngx.h
+            vulkan_common/streamline_ngx.cpp
+        )
+        # SYSTEM: Lichii's warnings are not for NVIDIA's headers.
+        target_include_directories(video_core SYSTEM PRIVATE "${STREAMLINE_INCLUDE_DIR}")
+        message(STATUS "NVIDIA DLSS through the driver's NGX: ${STREAMLINE_INCLUDE_DIR}")
+    endif()
 endif()
 
 # FlyHigh frame generation (renderer_vulkan/present/flyhigh_frame_gen.cpp): a neural network in its
