@@ -407,7 +407,10 @@ DlssFiles FindDlssFiles() {
     }
     for (const std::filesystem::path& folder : folders) {
         std::error_code ec;
-        for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
+        // Stepped by hand: a range-for's step throws when the folder can't be read further.
+        for (std::filesystem::directory_iterator it{folder, ec}, end; !ec && it != end;
+             it.increment(ec)) {
+            const auto& entry = *it;
             const std::string name = Common::FS::PathToUTF8String(entry.path().filename());
             std::error_code file_ec;
             if (!name.starts_with(MODEL_PREFIX) || !entry.is_regular_file(file_ec)) {
