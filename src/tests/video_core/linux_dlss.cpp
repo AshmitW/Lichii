@@ -616,6 +616,10 @@ TEST_CASE("The upscaler gives its DLSS feature back", "[linux_dlss]") {
 // tests "[.nvidia_dlss]". EDEN_STREAMLINE_DIR is the folder of NVIDIA's libnvidia-ngx-dlss.so.*,
 // without which the driver should say that it has no DLSS.
 TEST_CASE("NVIDIA's driver says whether it has DLSS", "[.nvidia_dlss]") {
+    // Loading the driver's library by name finds the stand-in once another test has loaded it.
+    if (dlopen(FAKE_NGX_LIBRARY, RTLD_NOW | RTLD_NOLOAD)) {
+        SKIP("Run this test alone: the stand-in for NVIDIA's library is loaded in this process");
+    }
     Tests::InitializeTestLog();
     Common::Log::SetRingCapacity(1000);
     Settings::values.nvidia_dlss.SetValue(true);
