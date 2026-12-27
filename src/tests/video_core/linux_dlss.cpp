@@ -49,6 +49,32 @@ using Preset = Settings::NvidiaDlssPreset;
 using VideoCore::Tests::VulkanTestDevice;
 using Vulkan::StreamlineDlssUpscaler;
 
+/// Sets EDEN_STREAMLINE_DIR, or clears it, and puts back what the tests inherited.
+class StreamlineDir {
+public:
+    explicit StreamlineDir(const std::filesystem::path& folder = {}) {
+        if (const char* const inherited = std::getenv(NAME)) {
+            previous = inherited;
+        }
+        if (folder.empty()) {
+            unsetenv(NAME);
+        } else {
+            setenv(NAME, folder.c_str(), 1);
+        }
+    }
+    ~StreamlineDir() {
+        if (previous) {
+            setenv(NAME, previous->c_str(), 1);
+        } else {
+            unsetenv(NAME);
+        }
+    }
+
+private:
+    static constexpr const char* NAME = "EDEN_STREAMLINE_DIR";
+    std::optional<std::string> previous;
+};
+
 /// The stand-in instead of the driver's library, the DLSS setting on, and a user folder of its own.
 class FakeDriver {
 public:
@@ -81,6 +107,7 @@ public:
 
 private:
     Tests::FakeNgx* fake{};
+    StreamlineDir no_inherited_folder;
     Tests::TempDir folder{"lichii-dlss"};
     std::filesystem::path previous_folder = Common::FS::GetEdenPath(EdenPath::StreamlineDir);
 };
@@ -88,15 +115,6 @@ private:
 void Touch(const std::filesystem::path& file) {
     std::ofstream{file} << "DLSS";
 }
-
-struct StreamlineDir {
-    explicit StreamlineDir(const std::filesystem::path& folder) {
-        setenv("EDEN_STREAMLINE_DIR", folder.c_str(), 1);
-    }
-    ~StreamlineDir() {
-        unsetenv("EDEN_STREAMLINE_DIR");
-    }
-};
 
 /// The renderer's upscaler on the stand-in, with the images of a game's frame.
 class Upscaling {

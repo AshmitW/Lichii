@@ -773,8 +773,15 @@ private slots:
         const auto old_folder = GetEdenPath(EdenPath::StreamlineDir);
         std::filesystem::create_directories(old_folder);
         SetEdenPath(EdenPath::StreamlineDir, temp.path().toStdString());
+        // A folder the tests inherited would be searched first.
+        const bool inherited = qEnvironmentVariableIsSet("EDEN_STREAMLINE_DIR");
+        const QByteArray inherited_folder = qgetenv("EDEN_STREAMLINE_DIR");
+        qunsetenv("EDEN_STREAMLINE_DIR");
         SCOPE_EXIT {
             SetEdenPath(EdenPath::StreamlineDir, old_folder);
+            if (inherited) {
+                qputenv("EDEN_STREAMLINE_DIR", inherited_folder);
+            }
         };
         NvidiaDlssPanel panel(nullptr);
         panel.show();
