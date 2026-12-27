@@ -1017,7 +1017,7 @@ target_link_libraries(crash_helper PRIVATE common ${PLATFORM_LIBRARIES})
 target_compile_definitions(tests PRIVATE CRASH_HELPER="$<TARGET_FILE:crash_helper>")
 add_dependencies(tests crash_helper)
 
-if (ENABLE_NVIDIA_DLSS AND NOT WIN32)
+if (ENABLE_NVIDIA_DLSS AND LINUX AND ARCHITECTURE_x86_64)
     # Stands in for the NGX library of NVIDIA's driver, whose name it has, in a folder of its own.
     add_library(fake_ngx SHARED video_core/fake_ngx.cpp video_core/fake_ngx.h)
     set_target_properties(fake_ngx PROPERTIES OUTPUT_NAME nvidia-ngx VERSION 1 SOVERSION 1
