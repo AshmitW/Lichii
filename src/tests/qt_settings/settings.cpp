@@ -856,6 +856,7 @@ private slots:
         const auto unconnected = GraphicsPanel::FetchResponsive(
             waiting, "/file", error, [&waited](u64) { return waited.elapsed() < 200; });
         QVERIFY(!unconnected);
+        QCOMPARE(error, std::string{"cancelled"});
         const qint64 expected = waited.elapsed() / 10;
         QVERIFY2(events >= expected / 2,
                  qPrintable(QStringLiteral("%1 timer events in %2 ms")
