@@ -852,15 +852,20 @@ private slots:
         httplib::Client waiting{"127.0.0.1", ntohs(address.sin_port)};
         waiting.set_connection_timeout(2);
         events = 0;
+        qint64 last_event = 0;
+        connect(&timer, &QTimer::timeout, &timer,
+                [&waited, &last_event] { last_event = waited.elapsed(); });
         waited.restart();
         const auto unconnected = GraphicsPanel::FetchResponsive(
             waiting, "/file", error, [&waited](u64) { return waited.elapsed() < 200; });
         QVERIFY(!unconnected);
         QCOMPARE(error, std::string{"cancelled"});
-        // Far fewer than an idle machine handles in the 2 s, but none if the window is blocked.
-        QVERIFY2(events >= 10,
-                 qPrintable(
-                     QStringLiteral("%1 timer events in %2 ms").arg(events).arg(waited.elapsed())));
+        // Far fewer than an idle machine handles in the 2 s, and some long after the cancel.
+        QVERIFY2(events >= 10 && last_event >= 1000,
+                 qPrintable(QStringLiteral("%1 timer events in %2 ms, the last after %3 ms")
+                                .arg(events)
+                                .arg(waited.elapsed())
+                                .arg(last_event)));
 #endif
     }
 
