@@ -47,7 +47,7 @@ FSR's setting is on too: DLSS doesn't replace that full-size pass, so the sessio
 inputs. FSR runs only when its own setting is on, so without it
 the game keeps its own pass whenever DLSS is off, unavailable or fails to start.
 `EDEN_NX2_DLSS_REPLACEMENT=fsr` explicitly enables FSR; `native` disables both replacements;
-`dlss` asks for DLSS as its setting does.
+with DLSS's setting on, `dlss` keeps DLSS also for a game started handheld.
 
 The passes are recognised by native program key (`FindOcarinaUpscalePass` in
 `src/video_core/ocarina_upscale.h`), which lowering changes leave alone. Passes no capture has

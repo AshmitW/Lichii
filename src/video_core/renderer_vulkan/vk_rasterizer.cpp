@@ -5999,9 +5999,10 @@ bool RasterizerVulkan::OcarinaTemporalEnabled() const {
         LOG_WARNING(Render_Vulkan, "Ocarina FSR 3.1 unsupported on this device; using native upscale");
     }
 #ifdef EGLANTINE_STREAMLINE
+    const char* const replacement = std::getenv("EDEN_NX2_DLSS_REPLACEMENT");
     if (*oot_backend == VideoCommon::OcarinaUpscaleBackend::Fsr &&
         Settings::values.nvidia_dlss.GetValue() && Settings::OcarinaFullSizeHandheld() &&
-        Streamline::IsDlssAvailable() && !std::getenv("EDEN_NX2_DLSS_REPLACEMENT")) {
+        Streamline::IsDlssAvailable() && (!replacement || !*replacement)) {
         LOG_INFO(Render_Vulkan, "Ocarina temporal: FSR 3.1 for this session, DLSS doesn't replace "
                                 "the full-size pass that the game started with in handheld");
     }
