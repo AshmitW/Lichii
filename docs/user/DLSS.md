@@ -46,7 +46,9 @@ The driver brings everything but DLSS itself, so the download button gets a sing
 file, `libnvidia-ngx-dlss.so.310.9.16`, from
 [NVIDIA's DLSS repository](https://github.com/NVIDIA/DLSS). To use another version,
 put it in the folder that **Open Folder** shows under NVIDIA's file name, and move
-the old one out of there. The driver doesn't look for the newest.
+the old one out of there. The driver doesn't look for the newest. The download
+button checks the size and SHA-256 of the file it fetches. A file you put there
+yourself isn't checked by Lichii, so take it from NVIDIA.
 
 NVIDIA's driver only opens folders whose path is plain ASCII. If yours has other
 letters, such as é, put the file in another folder and set `EDEN_STREAMLINE_DIR` to
