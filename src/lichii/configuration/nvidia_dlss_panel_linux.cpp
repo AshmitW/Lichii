@@ -148,14 +148,15 @@ void NvidiaDlssPanel::Refresh() {
     } else {
         const QString details =
             ready
-                ? Tr("Ready. Found DLSS %1. DLSS and the settings below apply only when a game "
-                     "uses its own DLSS. While DLSS runs, the status bar shows DLSS, its mode and "
-                     "its preset.")
+                ? Tr("Found DLSS %1. NVIDIA's driver starts it with the game, and the log says "
+                     "why if it can't. DLSS and the settings below apply only when a game uses "
+                     "its own DLSS. While DLSS runs, the status bar shows DLSS, its mode and its "
+                     "preset.")
                       .arg(QString::fromStdString(files.model_version))
                 : Tr("One file needed: NVIDIA DLSS (%1). Until then, games use AMD FSR 3.1.")
                       .arg(QString::fromLatin1(MODEL_FILE));
         status->SetMessage(
-            ready ? Tr("Installed · DLSS runtime available") : Tr("NVIDIA DLSS runtime missing."),
+            ready ? Tr("Installed · DLSS file found") : Tr("NVIDIA DLSS file missing."),
             ready ? Tone::Ready : Tone::Warning,
             details + QLatin1Char('\n') + Tr("Folder: %1").arg(PathText(files.folder)));
     }
@@ -239,7 +240,8 @@ void NvidiaDlssPanel::Download() {
              Common::FS::PathToUTF8String(folder / MODEL_FILE));
     Refresh();
     GraphicsPanel::ShowResult(this, Tr("NVIDIA DLSS"),
-                              Tr("NVIDIA DLSS is ready. It is used the next time a game starts."),
+                              Tr("NVIDIA's DLSS file is installed. Lichii uses it the next time a game "
+                                 "starts, if NVIDIA's driver offers DLSS on this PC."),
                               GraphicsPanel::Tone::Ready);
 }
 

@@ -791,7 +791,7 @@ private slots:
         };
         const auto* const download = FindButton(panel, QStringLiteral("Download"));
         QVERIFY(download && download->isEnabled());
-        QVERIFY(shows(QStringLiteral("NVIDIA DLSS runtime missing.")));
+        QVERIFY(shows(QStringLiteral("NVIDIA DLSS file missing.")));
         // The Graphics page puts the quality and preset choices here.
         QVERIFY(panel.findChild<QVBoxLayout*>(QStringLiteral("dlssRuntimeOptions")));
 
@@ -800,7 +800,7 @@ private slots:
         panel.hide();
         panel.show();
         QVERIFY(!download->isEnabled());
-        QVERIFY(shows(QStringLiteral("Installed · DLSS runtime available")));
+        QVERIFY(shows(QStringLiteral("Installed · DLSS file found")));
 
         // NVIDIA's driver can't open this one.
         const std::filesystem::path accented{temp.filePath(QStringLiteral("tést")).toStdString()};
