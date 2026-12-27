@@ -40,6 +40,8 @@ constexpr const char* DOWNLOAD_HOST = "https://raw.githubusercontent.com";
 constexpr const char* DOWNLOAD_PATH = "/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/";
 constexpr const char* LICENSE_ENTRY = "LICENSE.txt";
 constexpr const char* LICENSE_FILE = "NVIDIA-DLSS-LICENSE.txt";
+// The licence text has about 27 KB.
+constexpr u64 LICENSE_LIMIT = 1 << 20;
 constexpr const char* MODEL_ENTRY = "lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.310.9.16";
 constexpr const char* MODEL_FILE = "libnvidia-ngx-dlss.so.310.9.16";
 constexpr u64 MODEL_SIZE = 59481944;
@@ -61,16 +63,16 @@ QString UnusableFolder(const std::filesystem::path& folder) {
         .arg(PathText(folder));
 }
 
-/// GETs one file of NVIDIA's repository. `progress` gets the bytes received so far and returns
-/// false to cancel. Empty with `error` set on failure.
-std::optional<std::string> Fetch(const char* entry, std::string& error,
-                                 const std::function<bool(u64)>& progress = {}) {
+/// GETs one file of NVIDIA's repository, of `limit` bytes at most. `progress` gets the bytes
+/// received so far and returns false to cancel. Empty with `error` set on failure.
+std::optional<std::string> Fetch(const char* entry, u64 limit, std::string& error,
+                                 const std::function<bool(u64)>& progress) {
     httplib::Client client{DOWNLOAD_HOST};
     client.set_connection_timeout(30);
     client.set_read_timeout(30);
     Common::Net::ConfigureCaStore(client);
     return GraphicsPanel::FetchResponsive(client, fmt::format("{}{}", DOWNLOAD_PATH, entry), error,
-                                          progress);
+                                          progress, limit);
 }
 
 /// Whether the request behind `dialog` goes on: until the dialog is dismissed. A cancelled request
@@ -186,7 +188,7 @@ void NvidiaDlssPanel::Download() {
                                             Tr("Contacting NVIDIA's download..."));
         busy.show();
         QApplication::processEvents();
-        licence = Fetch(LICENSE_ENTRY, error, [&busy](u64) { return GoOn(busy); });
+        licence = Fetch(LICENSE_ENTRY, LICENSE_LIMIT, error, [&busy](u64) { return GoOn(busy); });
         if (busy.WasCanceled()) {
             return;
         }
@@ -208,10 +210,11 @@ void NvidiaDlssPanel::Download() {
                                             Tr("Downloading NVIDIA's DLSS files..."), Tr("Cancel"));
     progress.show();
     QApplication::processEvents();
-    const std::optional<std::string> model = Fetch(MODEL_ENTRY, error, [&progress](u64 received) {
-        progress.SetValue(static_cast<int>(received * 1000 / MODEL_SIZE));
-        return GoOn(progress);
-    });
+    const std::optional<std::string> model =
+        Fetch(MODEL_ENTRY, MODEL_SIZE, error, [&progress](u64 received) {
+            progress.SetValue(static_cast<int>(received * 1000 / MODEL_SIZE));
+            return GoOn(progress);
+        });
     if (progress.WasCanceled()) {
         return;
     }

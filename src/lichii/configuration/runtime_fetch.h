@@ -7,6 +7,7 @@
 #include <chrono>
 #include <functional>
 #include <future>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -22,15 +23,17 @@ namespace GraphicsPanel {
 /// while the server is slow. Call it on the window's thread: it runs Qt's events until the request
 /// has ended. `tick` runs there again and again with the bytes received so far. The first false
 /// it returns cancels the request, and it still runs until the request has ended: that takes
-/// until the connection timeout when the connection wasn't made yet. Returns the body, or nothing
-/// with `error` set.
+/// until the connection timeout when the connection wasn't made yet. A body of more than `limit`
+/// bytes is refused while it arrives. Returns the body, or nothing with `error` set.
 inline std::optional<std::string> FetchResponsive(httplib::Client& client, const std::string& path,
                                                   std::string& error,
-                                                  const std::function<bool(u64)>& tick = {}) {
+                                                  const std::function<bool(u64)>& tick = {},
+                                                  u64 limit = std::numeric_limits<u64>::max()) {
     std::string body;
     std::string refused;
     std::atomic<u64> received{};
     std::atomic<bool> cancelled{};
+    bool too_long{};
     std::future<httplib::Result> request = std::async(std::launch::async, [&] {
         return client.Get(
             path,
@@ -41,6 +44,10 @@ inline std::optional<std::string> FetchResponsive(httplib::Client& client, const
                 return response.status == 200;
             },
             [&](const char* data, size_t length) {
+                if (length > limit - body.size()) {
+                    too_long = true;
+                    return false;
+                }
                 body.append(data, length);
                 received = body.size();
                 return !cancelled;
@@ -64,6 +71,10 @@ inline std::optional<std::string> FetchResponsive(httplib::Client& client, const
     }
     if (cancelled) {
         error = "cancelled";
+        return std::nullopt;
+    }
+    if (too_long) {
+        error = fmt::format("the server sent more than {} bytes", limit);
         return std::nullopt;
     }
     if (!result) {

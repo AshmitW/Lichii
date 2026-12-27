@@ -805,6 +805,11 @@ private slots:
                  std::optional<std::string>{"NVIDIA"});
         QVERIFY(!GraphicsPanel::FetchResponsive(client, "/missing", error));
         QCOMPARE(error, std::string{"HTTP 404"});
+        // No more than the caller expects is kept, whatever the server sends.
+        QCOMPARE(GraphicsPanel::FetchResponsive(client, "/file", error, {}, 6),
+                 std::optional<std::string>{"NVIDIA"});
+        QVERIFY(!GraphicsPanel::FetchResponsive(client, "/file", error, {}, 5));
+        QCOMPARE(error, std::string{"the server sent more than 5 bytes"});
 
         // A server that accepts and then says nothing: the window's events go on, and Cancel ends
         // the wait long before the read times out.
