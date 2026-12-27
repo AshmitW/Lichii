@@ -857,11 +857,10 @@ private slots:
             waiting, "/file", error, [&waited](u64) { return waited.elapsed() < 200; });
         QVERIFY(!unconnected);
         QCOMPARE(error, std::string{"cancelled"});
-        const qint64 expected = waited.elapsed() / 10;
-        QVERIFY2(events >= expected / 2,
-                 qPrintable(QStringLiteral("%1 timer events in %2 ms")
-                                .arg(events)
-                                .arg(waited.elapsed())));
+        // Far fewer than an idle machine handles in the 2 s, but none if the window is blocked.
+        QVERIFY2(events >= 10,
+                 qPrintable(
+                     QStringLiteral("%1 timer events in %2 ms").arg(events).arg(waited.elapsed())));
 #endif
     }
 
