@@ -27,6 +27,7 @@
 #include "common/net/ca_store.h"
 #include "lichii/configuration/graphics_panel_widgets.h"
 #include "lichii/configuration/nvidia_dlss_panel.h"
+#include "lichii/configuration/runtime_fetch.h"
 #include "video_core/vulkan_common/streamline.h"
 
 namespace {
@@ -60,33 +61,16 @@ QString UnusableFolder(const std::filesystem::path& folder) {
         .arg(PathText(folder));
 }
 
-/// GETs one file of NVIDIA's repository. Empty with `error` set on failure.
+/// GETs one file of NVIDIA's repository. `progress` gets the bytes received so far and returns
+/// false to cancel. Empty with `error` set on failure.
 std::optional<std::string> Fetch(const char* entry, std::string& error,
                                  const std::function<bool(u64)>& progress = {}) {
     httplib::Client client{DOWNLOAD_HOST};
     client.set_connection_timeout(30);
     client.set_read_timeout(30);
     Common::Net::ConfigureCaStore(client);
-    std::string body;
-    const auto result = client.Get(
-        fmt::format("{}{}", DOWNLOAD_PATH, entry),
-        [&error](const httplib::Response& response) {
-            if (response.status != 200) {
-                error = fmt::format("HTTP {}", response.status);
-            }
-            return response.status == 200;
-        },
-        [&](const char* data, size_t length) {
-            body.append(data, length);
-            return !progress || progress(body.size());
-        });
-    if (!result) {
-        if (error.empty()) {
-            error = httplib::to_string(result.error());
-        }
-        return std::nullopt;
-    }
-    return body;
+    return GraphicsPanel::FetchResponsive(client, fmt::format("{}{}", DOWNLOAD_PATH, entry), error,
+                                          progress);
 }
 
 bool Save(const std::filesystem::path& path, const std::string& contents, std::string& error) {
@@ -212,7 +196,6 @@ void NvidiaDlssPanel::Download() {
     QApplication::processEvents();
     const std::optional<std::string> model = Fetch(MODEL_ENTRY, error, [&progress](u64 received) {
         progress.SetValue(static_cast<int>(received * 1000 / MODEL_SIZE));
-        QApplication::processEvents();
         return !progress.WasCanceled();
     });
     if (progress.WasCanceled()) {

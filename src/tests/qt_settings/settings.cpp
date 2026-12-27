@@ -2,8 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <optional>
+#include <string>
 #include <system_error>
+#include <thread>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -26,6 +31,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextDocument>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <QToolTip>
 #include <QVBoxLayout>
@@ -56,6 +62,9 @@
 #include "lichii/configuration/configure_touch_from_button.h"
 #include "lichii/configuration/input_profiles.h"
 #include "lichii/configuration/nvidia_dlss_panel.h"
+#ifdef __linux__
+#include "lichii/configuration/runtime_fetch.h"
+#endif
 #include "lichii/configuration/shared_widget.h"
 #include "lichii/spotlight/big_picture.h"
 #include "lichii/spotlight/fullscreen_hint.h"
@@ -760,6 +769,53 @@ private slots:
         label.setStyleSheet(QStringLiteral("font: 600 13px \"Lexend\";"));
         label.ensurePolished();
         verify_fallback(label.font(), QStringLiteral("Lexend"));
+#endif
+    }
+
+    void RuntimeDownloadKeepsTheWindowAnswering() {
+#ifndef __linux__
+        QSKIP("Only the NVIDIA DLSS panel on Linux downloads this way");
+#else
+        httplib::Server server;
+        std::atomic<bool> release{};
+        server.Get("/file", [](const httplib::Request&, httplib::Response& response) {
+            response.set_content("NVIDIA", "application/octet-stream");
+        });
+        server.Get("/stalled", [&release](const httplib::Request&, httplib::Response& response) {
+            while (!release) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{5});
+            }
+            response.set_content("late", "application/octet-stream");
+        });
+        const int port = server.bind_to_any_port("127.0.0.1");
+        std::thread serving{[&server] { server.listen_after_bind(); }};
+        SCOPE_EXIT {
+            release = true;
+            server.stop();
+            serving.join();
+        };
+        httplib::Client client{"127.0.0.1", port};
+        client.set_read_timeout(3);
+        std::string error;
+        QCOMPARE(GraphicsPanel::FetchResponsive(client, "/file", error),
+                 std::optional<std::string>{"NVIDIA"});
+        QVERIFY(!GraphicsPanel::FetchResponsive(client, "/missing", error));
+        QCOMPARE(error, std::string{"HTTP 404"});
+
+        // A server that accepts and then says nothing: the window's events go on, and Cancel ends
+        // the wait long before the read times out.
+        int events = 0;
+        QTimer timer;
+        connect(&timer, &QTimer::timeout, &timer, [&events] { ++events; });
+        timer.start(10);
+        QElapsedTimer waited;
+        waited.start();
+        const auto stalled = GraphicsPanel::FetchResponsive(
+            client, "/stalled", error, [&waited](u64) { return waited.elapsed() < 300; });
+        QVERIFY(!stalled);
+        QVERIFY2(events >= 5, qPrintable(QStringLiteral("%1 timer events").arg(events)));
+        QVERIFY2(waited.elapsed() < 2000,
+                 qPrintable(QStringLiteral("waited %1 ms").arg(waited.elapsed())));
 #endif
     }
 
