@@ -73,6 +73,17 @@ std::optional<std::string> Fetch(const char* entry, std::string& error,
                                           progress);
 }
 
+/// Whether the request behind `dialog` goes on: until the dialog is dismissed. A cancelled request
+/// still has to end, and the dialog shows again for that time, so that the window behind it
+/// stays blocked and nothing starts a second download.
+bool GoOn(GraphicsPanel::RuntimeProgress& dialog) {
+    if (!dialog.WasCanceled()) {
+        return true;
+    }
+    dialog.show();
+    return false;
+}
+
 bool Save(const std::filesystem::path& path, const std::string& contents, std::string& error) {
     QSaveFile file(PathText(path));
     const auto size = static_cast<qint64>(contents.size());
@@ -175,7 +186,10 @@ void NvidiaDlssPanel::Download() {
                                             Tr("Contacting NVIDIA's download..."));
         busy.show();
         QApplication::processEvents();
-        licence = Fetch(LICENSE_ENTRY, error);
+        licence = Fetch(LICENSE_ENTRY, error, [&busy](u64) { return GoOn(busy); });
+        if (busy.WasCanceled()) {
+            return;
+        }
     }
     if (!licence || licence->empty()) {
         fail(error.empty() ? "could not retrieve NVIDIA's licence text" : error);
@@ -196,7 +210,7 @@ void NvidiaDlssPanel::Download() {
     QApplication::processEvents();
     const std::optional<std::string> model = Fetch(MODEL_ENTRY, error, [&progress](u64 received) {
         progress.SetValue(static_cast<int>(received * 1000 / MODEL_SIZE));
-        return !progress.WasCanceled();
+        return GoOn(progress);
     });
     if (progress.WasCanceled()) {
         return;

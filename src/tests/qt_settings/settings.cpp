@@ -63,6 +63,10 @@
 #include "lichii/configuration/input_profiles.h"
 #include "lichii/configuration/nvidia_dlss_panel.h"
 #ifdef __linux__
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include "lichii/configuration/runtime_fetch.h"
 #endif
 #include "lichii/configuration/shared_widget.h"
@@ -816,6 +820,42 @@ private slots:
         QVERIFY2(events >= 5, qPrintable(QStringLiteral("%1 timer events").arg(events)));
         QVERIFY2(waited.elapsed() < 2000,
                  qPrintable(QStringLiteral("waited %1 ms").arg(waited.elapsed())));
+
+        // A connection that isn't made yet can't be cut short, so a cancelled request ends with
+        // its timeout. The window's events go on until then. The listener's queue is full, which
+        // leaves further connections waiting.
+        const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t length = sizeof(address);
+        QVERIFY(listener >= 0 &&
+                ::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 &&
+                ::listen(listener, 0) == 0 &&
+                ::getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length) == 0);
+        std::vector<int> queued;
+        for (int i = 0; i < 8; ++i) {
+            queued.push_back(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0));
+            (void)::connect(queued.back(), reinterpret_cast<sockaddr*>(&address), sizeof(address));
+        }
+        SCOPE_EXIT {
+            for (const int queued_socket : queued) {
+                ::close(queued_socket);
+            }
+            ::close(listener);
+        };
+        httplib::Client waiting{"127.0.0.1", ntohs(address.sin_port)};
+        waiting.set_connection_timeout(2);
+        events = 0;
+        waited.restart();
+        const auto unconnected = GraphicsPanel::FetchResponsive(
+            waiting, "/file", error, [&waited](u64) { return waited.elapsed() < 200; });
+        QVERIFY(!unconnected);
+        const qint64 expected = waited.elapsed() / 10;
+        QVERIFY2(events >= expected / 2,
+                 qPrintable(QStringLiteral("%1 timer events in %2 ms")
+                                .arg(events)
+                                .arg(waited.elapsed())));
 #endif
     }
 
