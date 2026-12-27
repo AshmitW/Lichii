@@ -200,9 +200,9 @@ pinned commit of NVIDIA/DLSS after showing its license, and checks its size and 
 `EDEN_NX2_DLSS_LOG=1` puts NGX's own messages in the log. DLSS Frame Generation (`HAS_DLSSG`) is
 Windows only.
 
-Do not bundle NVIDIA's proprietary DLLs. The Graphics panel obtains missing files from
-NVIDIA's Streamline release only after the user reviews and accepts the license texts.
-The runtime searches `EDEN_STREAMLINE_DIR`, the user `streamline` directory, then the
+Do not bundle NVIDIA's proprietary libraries. On Windows, the Graphics panel obtains missing files
+from NVIDIA's Streamline release only after the user reviews and accepts the license texts.
+There the runtime searches `EDEN_STREAMLINE_DIR`, the user `streamline` directory, then the
 executable's `streamline` directory. It verifies the interposer signature and supports the
 NVIDIA app's signed DLSS model. The UI and Windows loading path require Windows validation.
 
