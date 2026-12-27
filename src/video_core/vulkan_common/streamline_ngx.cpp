@@ -409,7 +409,8 @@ DlssFiles FindDlssFiles() {
         std::error_code ec;
         for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
             const std::string name = Common::FS::PathToUTF8String(entry.path().filename());
-            if (!name.starts_with(MODEL_PREFIX)) {
+            std::error_code file_ec;
+            if (!name.starts_with(MODEL_PREFIX) || !entry.is_regular_file(file_ec)) {
                 continue;
             }
             // What a download that was cut short leaves has more than digits and points. NGX tries

@@ -316,6 +316,24 @@ TEST_CASE("DLSS stays off in a folder that NVIDIA's driver can't open", "[linux_
     CHECK(driver->starts == 0);
 }
 
+TEST_CASE("Only a file counts as the DLSS file", "[linux_dlss]") {
+    const FakeDriver driver;
+    const std::filesystem::path name = driver.Folder() / "libnvidia-ngx-dlss.so.310.9.16";
+    SECTION("not a folder of that name") {
+        std::filesystem::create_directory(name);
+        CHECK(Streamline::FindDlssFiles().model.empty());
+    }
+    SECTION("not a link to nothing") {
+        std::filesystem::create_symlink(driver.Folder() / "missing", name);
+        CHECK(Streamline::FindDlssFiles().model.empty());
+    }
+    SECTION("a link to the file") {
+        Touch(driver.Folder() / "elsewhere");
+        std::filesystem::create_symlink(driver.Folder() / "elsewhere", name);
+        CHECK(Streamline::FindDlssFiles().model == name);
+    }
+}
+
 TEST_CASE("DLSS runs from a link whose own name NVIDIA's driver can't open", "[linux_dlss]") {
     const FakeDriver driver;
     const Tests::TempDir plain{"lichii-dlss-plain"};
