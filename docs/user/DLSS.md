@@ -76,7 +76,8 @@ DLSS Frame Generation is only available on Windows.
   The request is used only when both render dimensions fit NVIDIA's queried
   dynamic-resolution range. Otherwise Automatic chooses a compatible mode and the
   log records the request, actual mode and allowed size range. If no mode accepts
-  the sizes, the existing FSR fallback runs.
+  the sizes, the existing FSR fallback runs (in Ocarina of Time, the game's own
+  upscaler).
 
 DLSS replaces a game's own upscaler, so it takes whatever resolution the game
 renders. In most games these modes therefore don't lower the rendering
@@ -94,6 +95,13 @@ DLSS off and a disabled Max Resolution add-on leave the game's scale alone. If
 DLSS turns out to be unavailable when the game starts (no NVIDIA runtime, another
 GPU), FSR 3.1 reconstructs the smaller scene instead of the game's own upscale;
 at Balanced, whose padded scene only DLSS takes, the game's own upscale runs.
+
+Ocarina keeps the upscaler it starts with until you close it. In handheld with
+the Max Resolution add-on, the game already renders at full size, and DLSS leaves
+that to the game. If **Use AMD FSR 3.1 upscaling in Ocarina of Time** is on as
+well and you start the game in handheld, FSR 3.1 runs instead of DLSS, also after
+docking. To use DLSS docked, start the game docked. With NVIDIA DLSS Frame
+Generation, which needs DLSS, DLSS stays the upscaler.
 
 Ultra Quality is not offered merely because an SDK enum exists; this integration
 does not establish runtime support for it.

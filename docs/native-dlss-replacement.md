@@ -41,7 +41,10 @@ The Legend of Zelda: Ocarina of Time (`0400486024DEC000`) has no DLSS of its own
 end-of-frame upscale pass can be replaced on Linux or Windows with FSR 3.1, on any supported
 Vulkan GPU, or NVIDIA DLSS. The **Use AMD FSR 3.1 upscaling in Ocarina of Time**
 setting (`ocarina_fsr`) is off by default. NVIDIA DLSS takes precedence when its setting is
-enabled and the runtime is available; FSR runs only when its own setting is on, so without it
+enabled and the runtime is available, unless the game starts handheld with Max Resolution and
+FSR's setting is on too: DLSS doesn't replace that full-size pass, so the session uses FSR
+(`Settings::OcarinaFullSizeHandheld`), except with DLSS Frame Generation, which needs DLSS for its
+inputs. FSR runs only when its own setting is on, so without it
 the game keeps its own pass whenever DLSS is off, unavailable or fails to start.
 `EDEN_NX2_DLSS_REPLACEMENT=fsr` explicitly enables FSR; `native` disables both replacements;
 `dlss` asks for DLSS as its setting does.
