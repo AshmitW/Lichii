@@ -705,9 +705,29 @@ set(EGLANTINE_STREAMLINE_SDK "" CACHE PATH
 if (ENABLE_NVIDIA_DLSS)
     if (EGLANTINE_STREAMLINE_SDK)
         set(STREAMLINE_INCLUDE_DIR "${EGLANTINE_STREAMLINE_SDK}/include")
+        set(streamline_notice "${EGLANTINE_STREAMLINE_SDK}/license.txt")
     else()
         AddJsonPackage(NAME streamline DOWNLOAD_ONLY)
         set(STREAMLINE_INCLUDE_DIR "${streamline_SOURCE_DIR}/include")
+        set(streamline_notice "${streamline_SOURCE_DIR}/license.txt")
+    endif()
+    # The MIT notice of the headers goes with every copy of the programs.
+    if (EXISTS "${streamline_notice}")
+        set(streamline_notice_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+        get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+        if (multi_config)
+            string(APPEND streamline_notice_dir "/$<CONFIG>")
+        endif()
+        string(APPEND streamline_notice_dir "/licenses/streamline")
+        add_custom_target(streamline_notice
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${streamline_notice_dir}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${streamline_notice}"
+                    "${streamline_notice_dir}"
+            VERBATIM)
+        add_dependencies(video_core streamline_notice)
+        install(FILES "${streamline_notice}" DESTINATION share/licenses/streamline)
+    else()
+        message(WARNING "No ${streamline_notice}: a package of this build lacks Streamline's notice")
     endif()
     target_sources(video_core PRIVATE
         renderer_vulkan/vk_streamline_dlss.cpp

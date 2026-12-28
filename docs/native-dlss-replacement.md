@@ -185,12 +185,14 @@ and callbacks from FidelityFX SDK v1.1.4, commit `c6efa6bf7f2027b3ec94f28578bb59
 
 For the optional Windows NVIDIA path, obtain only the MIT Streamline headers and license
 from NVIDIA-RTX/Streamline tag `v2.14.16`, commit
-`625db07d4bca5abc67d781c42af7e7fb0761f1b6`. The SDK directory must contain `include/sl.h`,
+`625db07d4bca5abc67d781c42af7e7fb0761f1b6`. The SDK directory must contain `license.txt`, `include/sl.h`,
 `include/sl_dlss.h`, `include/sl_helpers_vk.h`, `include/sl_security.h` and their companion
 headers. MSVC x86_64 builds enable `ENABLE_NVIDIA_DLSS` by default and fetch the headers;
 `-DEGLANTINE_STREAMLINE_SDK=<header-root>` selects a local copy. This adds Windows
-`version`, `wintrust` and `crypt32` libraries, not NVIDIA import libraries. Retain Streamline's
-MIT `license.txt` in the packaged notices.
+`version`, `wintrust` and `crypt32` libraries, not NVIDIA import libraries. Builds
+for Windows and Linux put Streamline's MIT `license.txt` in `licenses/streamline` next to the
+programs. The Linux packages carry it in `usr/share/licenses/streamline`, and the release job
+checks each package for it.
 
 The Linux NVIDIA path has no Streamline to load. `vulkan_common/streamline_ngx.cpp` takes its place
 under the same upscaler: it answers the upscaler's Streamline calls with the NGX library of NVIDIA's
