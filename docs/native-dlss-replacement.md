@@ -44,8 +44,11 @@ setting (`ocarina_fsr`) is off by default. NVIDIA DLSS takes precedence when its
 enabled and the runtime is available, unless the game starts handheld with Max Resolution and
 FSR's setting is on too: DLSS doesn't replace that full-size pass, so the session uses FSR
 (`Settings::OcarinaFullSizeHandheld`), except with DLSS Frame Generation, which needs DLSS for its
-inputs. FSR runs only when its own setting is on, so without it
-the game keeps its own pass whenever DLSS is off, unavailable or fails to start.
+inputs. FSR otherwise runs only when its own setting is on, so without it the game keeps its own
+pass whenever DLSS is off, unavailable or fails to start. The exception is a docked start with the
+Performance or Ultra Performance render scale patched in: if DLSS is unavailable then, FSR
+reconstructs the smaller scene even with its setting off. At Balanced, whose padded scene only DLSS
+takes, the game's own pass runs.
 `EDEN_NX2_DLSS_REPLACEMENT=fsr` explicitly enables FSR; `native` disables both replacements;
 with DLSS's setting on, `dlss` keeps DLSS also for a game started handheld.
 
