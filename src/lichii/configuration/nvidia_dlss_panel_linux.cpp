@@ -25,6 +25,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/net/ca_store.h"
+#include "common/scope_exit.h"
 #include "lichii/configuration/graphics_panel_widgets.h"
 #include "lichii/configuration/nvidia_dlss_panel.h"
 #include "lichii/configuration/runtime_fetch.h"
@@ -166,6 +167,15 @@ void NvidiaDlssPanel::SetFrameGenWanted(bool wanted) {
 }
 
 void NvidiaDlssPanel::Download() {
+    // A click that was waiting behind Cancel arrives while the cancelled request still ends.
+    static bool downloading{};
+    if (downloading) {
+        return;
+    }
+    downloading = true;
+    SCOPE_EXIT {
+        downloading = false;
+    };
     if (const Streamline::DlssFiles files = Streamline::FindDlssFiles(); files.unusable_folder) {
         GraphicsPanel::ShowResult(this, Tr("NVIDIA DLSS"), UnusableFolder(files.folder),
                                   GraphicsPanel::Tone::Error);
@@ -240,8 +250,9 @@ void NvidiaDlssPanel::Download() {
              Common::FS::PathToUTF8String(folder / MODEL_FILE));
     Refresh();
     GraphicsPanel::ShowResult(this, Tr("NVIDIA DLSS"),
-                              Tr("NVIDIA's DLSS file is installed. Lichii uses it the next time a game "
-                                 "starts, if NVIDIA's driver offers DLSS on this PC."),
+                              Tr("NVIDIA's DLSS file is installed in %1. NVIDIA's driver decides at "
+                                 "the next game start whether DLSS runs on this PC.")
+                                  .arg(PathText(folder)),
                               GraphicsPanel::Tone::Ready);
 }
 
