@@ -92,7 +92,8 @@ DlssgFrameGen::DlssgFrameGen(const Device& device_, MemoryAllocator& allocator, 
         throw std::runtime_error{"Swapchain format does not support storage image writes for DLSS-G"};
     }
     backbuffer = CreateColorImage(allocator, extent, format,
-                                  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+                                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                      VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     backbuffer_view = CreateColorView(device, *backbuffer, format);
 
     outputs.reserve(max_outputs);
