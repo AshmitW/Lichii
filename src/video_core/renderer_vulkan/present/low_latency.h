@@ -15,6 +15,11 @@ namespace Vulkan {
 
 class Device;
 
+struct LowLatencyFrame {
+    u64 id{};
+    u64 generation{};
+};
+
 class LowLatency {
 public:
     explicit LowLatency(const Device& device);

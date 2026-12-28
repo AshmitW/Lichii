@@ -926,7 +926,7 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame, bool& submitted) {
     };
     const bool out_of_band = frame->present_spacing.count() != 0;
     record.accepted =
-        swapchain.Present(render_semaphore, record.id, frame->low_latency_present_id, out_of_band);
+        swapchain.Present(render_semaphore, record.id, frame->low_latency_frame, out_of_band);
 #ifdef EGLANTINE_STREAMLINE
     if (frame->frame_gen) {
         Streamline::FrameGenAfterPresent(frame->frame_gen_frame.index);

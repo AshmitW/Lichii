@@ -115,20 +115,20 @@ public:
     };
 
     /// Presents the rendered image to the swapchain. A non-zero `present_id` is chained as the
-    /// present's id when the swapchain has ids (HasPresentIds). `low_latency_id` is used for
-    /// VK_NV_low_latency2 markers and VkPresentIdKHR when Reflex is active (out_of_band for
+    /// present's id when the swapchain has ids (HasPresentIds). `low_latency_frame` carries the
+    /// VK_NV_low_latency2 marker id and the swapchain generation that began it (out_of_band for
     /// generated frames). Returns whether the present was accepted (VK_SUCCESS or
     /// VK_SUBOPTIMAL_KHR): only then can its id be waited for.
-    bool Present(VkSemaphore render_semaphore, u64 present_id = 0, u64 low_latency_id = 0,
-                 bool out_of_band = false);
+    bool Present(VkSemaphore render_semaphore, u64 present_id = 0,
+                 LowLatencyFrame low_latency_frame = {}, bool out_of_band = false);
 
     /// NVIDIA Reflex (VK_NV_low_latency2) frame begin: sleeps until the driver is ready and sets
-    /// SimulationStart, SimulationEnd and RenderSubmitStart markers. Returns the real frame's
-    /// present id (a multiple of 8, leaving room before it for generated frames), or 0 when off.
-    [[nodiscard]] u64 LowLatencyBeginFrame(bool active);
+    /// SimulationStart, SimulationEnd and RenderSubmitStart markers. Returns the frame's id and
+    /// swapchain generation, or `{0, 0}` when off.
+    [[nodiscard]] LowLatencyFrame LowLatencyBeginFrame(bool active);
 
-    /// Sets RenderSubmitEnd for `present_id`.
-    void LowLatencyEndRenderSubmit(u64 present_id);
+    /// Sets RenderSubmitEnd for `ll_frame` if its swapchain generation is still current.
+    void LowLatencyEndRenderSubmit(LowLatencyFrame ll_frame);
 
     /// Asks for presents that carry ids and can be waited for. A swapchain made without them is
     /// recreated for it once (NeedsRecreation); nothing is recreated to drop them.
@@ -337,7 +337,6 @@ private:
     LowLatency low_latency;
     bool low_latency_enabled{};
     std::atomic<u64> low_latency_frame{};
-    u64 low_latency_swapchain_gen{};
     u64 last_submitted_present_id{};
     /// Shared-locked across vkLatencySleepNV; exclusively locked before destroying the swapchain.
     /// Always acquired before use_mutex.

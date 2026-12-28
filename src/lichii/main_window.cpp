@@ -305,6 +305,10 @@ static void KeepOnScreen(QWidget* window) {
 #if defined(HAS_DLSSG) && defined(_WIN32)
 #include "video_core/vulkan_common/streamline.h"
 #include "video_core/vulkan_common/streamline_frame_gen.h"
+#elif defined(HAS_DLSSG)
+namespace Vulkan::Streamline {
+[[nodiscard]] u32 FrameGenNgxMaxGenerated();
+}
 #endif
 
 #include <SDL3/SDL.h>
@@ -8870,11 +8874,19 @@ void MainWindow::UpdateFrameGenButton() {
                              : ConfigurationShared::TranslateMapText(translator, type_text).toUpper();
     u32 target_rate = Settings::values.frame_gen_target_rate.GetValue();
     u32 multiplier = Settings::FrameGenMultiplier();
+    u32 max_target_generated = Settings::MAX_FRAME_GEN_MULTIPLIER - 1;
 #if defined(HAS_DLSSG) && defined(_WIN32)
     if (emulation_running && frame_gen_state == VideoCore::FrameGenState::NvidiaFrameGen) {
         // DLSS-G has its own hardware limit and doesn't use the target-rate pacer.
         multiplier = Vulkan::Streamline::FrameGenGenerated() + 1;
         target_rate = 0;
+    }
+#elif defined(HAS_DLSSG)
+    if (shown_type == Settings::FrameGenType::NvidiaDlssG) {
+        if (const u32 ngx_max = Vulkan::Streamline::FrameGenNgxMaxGenerated(); ngx_max > 0) {
+            multiplier = std::min<u32>(multiplier, ngx_max + 1);
+            max_target_generated = std::min<u32>(max_target_generated, ngx_max);
+        }
     }
 #endif
     const QString mode =
@@ -8884,7 +8896,7 @@ void MainWindow::UpdateFrameGenButton() {
         : shown_type == Settings::FrameGenType::Lsfg4
             ? tr(" LSFG 4.0 adds up to one frame per game frame to reach %1 FPS.").arg(target_rate)
             : tr(" It adds up to %1 frames per game frame to reach %2 FPS.")
-                  .arg(Settings::MAX_FRAME_GEN_MULTIPLIER - 1)
+                  .arg(max_target_generated)
                   .arg(target_rate);
 
     if (!emulation_running) {

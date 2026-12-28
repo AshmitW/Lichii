@@ -404,11 +404,11 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         .extent = {guest_screen.GetWidth(), guest_screen.GetHeight()},
     };
 #endif
-    const u64 low_latency_id =
+    const LowLatencyFrame low_latency_frame =
 #if defined(HAS_DLSSG) && !defined(_WIN32)
         swapchain.LowLatencyBeginFrame(Streamline::FrameGenNgxActive());
 #else
-        0;
+        {};
 #endif
     scheduler.RequestOutsideRenderPassOperationContext();
     blit_swapchain.DrawToFrame(device, rasterizer, frame, framebuffers, layout,
@@ -426,13 +426,13 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
                                    static_cast<f32>(generated_frames + 1)));
     const u32 game_frame_presents = static_cast<u32>(generated_frames) + 1;
     frame->game_frame_presents = game_frame_presents;
-    frame->low_latency_present_id = low_latency_id;
+    frame->low_latency_frame = low_latency_frame;
     for (size_t generation = 0; generation < generated_frames; ++generation) {
         Frame* generated = present_manager.GetRenderFrame();
         generated->color_space = output.color_space;
         generated->present_spacing = spacing;
         generated->game_frame_presents = game_frame_presents;
-        generated->low_latency_present_id = low_latency_id;
+        generated->low_latency_frame = low_latency_frame;
         blit_swapchain.PrepareFrame(device, generated, layout);
         frame_gen.GenerateInto(device, generated, generation);
         scheduler.Flush(*generated->render_ready);
@@ -444,9 +444,9 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         scheduler.MarkFrameEnd(++trace_frame, mark);
     }
     scheduler.Flush(*frame->render_ready);
-    if (low_latency_id != 0) {
+    if (low_latency_frame.id != 0) {
         scheduler.WaitWorker();
-        swapchain.LowLatencyEndRenderSubmit(low_latency_id);
+        swapchain.LowLatencyEndRenderSubmit(low_latency_frame);
     }
 #ifdef EGLANTINE_STREAMLINE
     {

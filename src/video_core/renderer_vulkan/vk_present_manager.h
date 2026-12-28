@@ -17,6 +17,7 @@
 #include <boost/container/deque.hpp>
 
 #include "common/common_types.h"
+#include "video_core/renderer_vulkan/present/low_latency.h"
 #include "common/polyfill_thread.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -40,7 +41,7 @@ struct Frame {
         color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
         present_spacing = {};
         game_frame_presents = 1;
-        low_latency_present_id = 0;
+        low_latency_frame = {};
 #ifdef EGLANTINE_STREAMLINE
         frame_gen = false;
 #endif
@@ -70,8 +71,8 @@ struct Frame {
     std::chrono::nanoseconds present_spacing{};
     /// The presents that show this frame's game frame: 1 plus the frames generated for it.
     u32 game_frame_presents{1};
-    /// VK_NV_low_latency2 present id (non-zero when NVIDIA Reflex is active on Linux DLSS-G).
-    u64 low_latency_present_id{};
+    /// VK_NV_low_latency2 frame identity (id + swapchain generation when Reflex is active).
+    LowLatencyFrame low_latency_frame{};
 #ifdef EGLANTINE_STREAMLINE
     // DLSS Frame Generation: the guest frame presented and where the guest image is in the frame.
     bool frame_gen{};

@@ -281,7 +281,6 @@ bool Swapchain::Create(
         const auto use_lock = LockForUse();
         Destroy();
         CreateSwapchain(capabilities);
-        low_latency_swapchain_gen = 0;
         last_submitted_present_id = 0;
         if (low_latency_enabled && !low_latency.ConfigureSwapchain(*swapchain, true)) {
             low_latency_enabled = false;
@@ -375,17 +374,17 @@ bool Swapchain::AcquireNextImage(bool may_flush, u32 game_frame_presents) {
     return false;
 }
 
-bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id, u64 low_latency_id,
-                        bool out_of_band) {
+bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id,
+                        LowLatencyFrame low_latency_frame, bool out_of_band) {
     const auto present_queue{device.GetPresentQueue()};
     const WaitScope waiting{*this, "vkQueuePresentKHR", image_index, scheduler.CurrentTick()};
     const Common::Nx2Activity::WorkScope presenting{Common::Nx2Activity::Work::Present};
     const auto use_lock = LockForUse();
     const bool dedicated_present_queue = *present_queue != *device.GetGraphicsQueue();
     const bool same_ll_swapchain =
-        low_latency_enabled && low_latency_swapchain_gen != 0 &&
-        low_latency_swapchain_gen == generation.load(std::memory_order_relaxed);
-    const u64 marker_ll_id = (same_ll_swapchain && low_latency_id != 0) ? low_latency_id : 0;
+        low_latency_enabled && low_latency_frame.id != 0 &&
+        low_latency_frame.generation == generation.load(std::memory_order_relaxed);
+    const u64 marker_ll_id = same_ll_swapchain ? low_latency_frame.id : 0;
     const bool want_host_id = present_ids && present_id != 0;
     u64 chained_id = 0;
     if (want_host_id) {
@@ -500,9 +499,9 @@ bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id, u64 low_la
     return accepted;
 }
 
-u64 Swapchain::LowLatencyBeginFrame(bool active) {
+LowLatencyFrame Swapchain::LowLatencyBeginFrame(bool active) {
     if (!low_latency.IsSupported()) {
-        return 0;
+        return {};
     }
     std::shared_lock latency_lock{latency_swapchain_mutex};
     VkSwapchainKHR handle{};
@@ -510,38 +509,38 @@ u64 Swapchain::LowLatencyBeginFrame(bool active) {
         const auto use_lock = LockForUse();
         handle = *swapchain;
         if (!handle) {
-            return 0;
+            return {};
         }
         if (low_latency_enabled != active) {
             if (!low_latency.ConfigureSwapchain(handle, active)) {
-                return 0;
+                return {};
             }
             low_latency_enabled = active;
         }
         if (!active) {
-            return 0;
+            return {};
         }
     }
     low_latency.Sleep(handle);
     const u64 id = low_latency_frame.fetch_add(1, std::memory_order_relaxed) + 1;
     const auto use_lock = LockForUse();
     if (*swapchain == handle) {
-        low_latency_swapchain_gen = generation.load(std::memory_order_relaxed);
+        const u64 gen = generation.load(std::memory_order_relaxed);
         low_latency.SetMarker(handle, id, LowLatency::MARKER_SIMULATION_START);
         low_latency.SetMarker(handle, id, LowLatency::MARKER_SIMULATION_END);
         low_latency.SetMarker(handle, id, LowLatency::MARKER_RENDERSUBMIT_START);
+        return {.id = id, .generation = gen};
     }
-    return id;
+    return {};
 }
 
-void Swapchain::LowLatencyEndRenderSubmit(u64 present_id) {
-    if (!low_latency.IsSupported() || present_id == 0) {
+void Swapchain::LowLatencyEndRenderSubmit(LowLatencyFrame ll_frame) {
+    if (!low_latency.IsSupported() || ll_frame.id == 0) {
         return;
     }
     const auto use_lock = LockForUse();
-    if (swapchain && low_latency_swapchain_gen != 0 &&
-        low_latency_swapchain_gen == generation.load(std::memory_order_relaxed)) {
-        low_latency.SetMarker(*swapchain, present_id, LowLatency::MARKER_RENDERSUBMIT_END);
+    if (swapchain && ll_frame.generation == generation.load(std::memory_order_relaxed)) {
+        low_latency.SetMarker(*swapchain, ll_frame.id, LowLatency::MARKER_RENDERSUBMIT_END);
     }
 }
 
