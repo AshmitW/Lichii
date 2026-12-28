@@ -283,8 +283,8 @@ bool Swapchain::Create(
         CreateSwapchain(capabilities);
         low_latency_swapchain_gen = 0;
         last_submitted_present_id = 0;
-        if (low_latency_enabled) {
-            low_latency.ConfigureSwapchain(*swapchain, true);
+        if (low_latency_enabled && !low_latency.ConfigureSwapchain(*swapchain, true)) {
+            low_latency_enabled = false;
         }
     }
     CreateSemaphores();
@@ -513,8 +513,10 @@ u64 Swapchain::LowLatencyBeginFrame(bool active) {
             return 0;
         }
         if (low_latency_enabled != active) {
+            if (!low_latency.ConfigureSwapchain(handle, active)) {
+                return 0;
+            }
             low_latency_enabled = active;
-            low_latency.ConfigureSwapchain(handle, active);
         }
         if (!active) {
             return 0;

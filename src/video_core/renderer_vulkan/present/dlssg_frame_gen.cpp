@@ -190,7 +190,6 @@ size_t DlssgFrameGen::Process(Scheduler& scheduler, VkImage source, VkRect2D gue
                             0, {}, {}, eval_before);
 
         if (inputs.snapshot_ready && !*inputs.snapshot_ready) {
-            failed_generations.fetch_add(count, std::memory_order_relaxed);
             return;
         }
 
@@ -199,7 +198,6 @@ size_t DlssgFrameGen::Process(Scheduler& scheduler, VkImage source, VkRect2D gue
                                                            inputs.render_extent);
             if (!feature) {
                 failed.store(true, std::memory_order_relaxed);
-                failed_generations.fetch_add(count, std::memory_order_relaxed);
                 return;
             }
         }
@@ -243,7 +241,6 @@ size_t DlssgFrameGen::Process(Scheduler& scheduler, VkImage source, VkRect2D gue
             };
             if (!Streamline::EvaluateNgxFrameGen(*cmd, feature, eval)) {
                 failed.store(true, std::memory_order_relaxed);
-                failed_generations.fetch_add(count, std::memory_order_relaxed);
                 return;
             }
             if (i + 1 < count) {
@@ -258,6 +255,7 @@ size_t DlssgFrameGen::Process(Scheduler& scheduler, VkImage source, VkRect2D gue
             }
         }
         produced = true;
+        completed_generations.fetch_add(count, std::memory_order_relaxed);
     });
     scheduler.InvalidateState();
     needs_reset = false;

@@ -240,7 +240,10 @@ void NvidiaDlssPanel::Download() {
         names.push_back(QString::fromLatin1(item.filename));
         total_size += item.size;
     }
-    const std::filesystem::path folder = existing.folder;
+    // Install alongside an existing SR model (e.g. EDEN_STREAMLINE_DIR); otherwise install into
+    // the writable user folder so a read-only DLSS-G-only override cannot block ordinary DLSS.
+    const std::filesystem::path folder =
+        !existing.model.empty() ? existing.folder : Streamline::UserFolder();
     const auto fail = [this](const std::string& error) {
         LOG_ERROR(Frontend, "NVIDIA DLSS download failed: {}", error);
         GraphicsPanel::ShowResult(

@@ -49,12 +49,12 @@ LowLatency::LowLatency(const Device& device_) : device{device_} {
 #endif
 }
 
-void LowLatency::ConfigureSwapchain([[maybe_unused]] VkSwapchainKHR swapchain,
+bool LowLatency::ConfigureSwapchain([[maybe_unused]] VkSwapchainKHR swapchain,
                                     [[maybe_unused]] bool enabled, [[maybe_unused]] bool boost,
                                     [[maybe_unused]] u32 minimum_interval_us) {
 #ifdef VK_NV_LOW_LATENCY_2_EXTENSION_NAME
     if (!supported || !swapchain) {
-        return;
+        return false;
     }
     const VkLatencySleepModeInfoNV info{
         .sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV,
@@ -67,7 +67,11 @@ void LowLatency::ConfigureSwapchain([[maybe_unused]] VkSwapchainKHR swapchain,
         result != VK_SUCCESS) {
         LOG_WARNING(Render_Vulkan, "VK_NV_low_latency2: vkSetLatencySleepModeNV returned {}",
                     string_VkResult(result));
+        return false;
     }
+    return true;
+#else
+    return false;
 #endif
 }
 

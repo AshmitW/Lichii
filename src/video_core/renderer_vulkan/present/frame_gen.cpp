@@ -439,12 +439,7 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
         optical_flow_chain->Process(device, scheduler, *frame->image, *frame->storage_view, count);
 #if defined(HAS_DLSSG) && !defined(_WIN32)
     } else if (dlssg) {
-        if (const u64 failed_count = dlssg->TakeFailedGenerations(); failed_count > 0) {
-            u64 cur = generated_frames.load(std::memory_order_relaxed);
-            while (!generated_frames.compare_exchange_weak(
-                cur, cur > failed_count ? cur - failed_count : 0, std::memory_order_relaxed)) {
-            }
-        }
+        generated_frames.fetch_add(dlssg->TakeCompletedGenerations(), std::memory_order_relaxed);
         const size_t wanted = GeneratedFrameCount();
         const size_t made =
             dlssg->Process(scheduler, *frame->image, frame->guest_rect, wanted, generated);
@@ -498,7 +493,13 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
             dumped = true;
         }
     }
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+    if (!dlssg) {
+        generated_frames.fetch_add(GeneratedFrameCount(), std::memory_order_relaxed);
+    }
+#else
     generated_frames.fetch_add(GeneratedFrameCount(), std::memory_order_relaxed);
+#endif
     LogActivity();
 }
 
@@ -706,12 +707,7 @@ void FrameGen::ResetBackend() {
 #endif
 #if defined(HAS_DLSSG) && !defined(_WIN32)
     if (dlssg) {
-        if (const u64 failed_count = dlssg->TakeFailedGenerations(); failed_count > 0) {
-            u64 cur = generated_frames.load(std::memory_order_relaxed);
-            while (!generated_frames.compare_exchange_weak(
-                cur, cur > failed_count ? cur - failed_count : 0, std::memory_order_relaxed)) {
-            }
-        }
+        generated_frames.fetch_add(dlssg->TakeCompletedGenerations(), std::memory_order_relaxed);
     }
     dlssg.reset();
 #endif

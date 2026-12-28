@@ -475,7 +475,7 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder, bool 
                 frame_gen_target_rate_spinbox->value() > 0;
             const std::array<std::pair<u32, bool>, 9> shown{{
                 {Settings::values.frame_gen_type.Id(), on},
-                {Settings::values.frame_gen_multiplier.Id(), on && !target_rate_active},
+                {Settings::values.frame_gen_multiplier.Id(), on && (win_dlssg || !target_rate_active)},
                 {Settings::values.frame_gen_target_rate.Id(), on && target_rate_active},
                 {Settings::values.frame_gen_flow_scale_auto.Id(), on && !flyhigh && !dlssg},
                 {Settings::values.frame_gen_flow_scale.Id(), on && !flyhigh && !dlssg},

@@ -1124,7 +1124,7 @@ VideoCommon::OcarinaUpscaleBackend ResolveOcarinaUpscaler(const Device& device) 
     // DLSS Frame Generation gets its inputs from DLSS, so without DLSS it would generate nothing
     // after docking.
     full_size_handheld =
-        full_size_handheld && !Streamline::FrameGenSession() && !Streamline::FrameGenNgxActive();
+        full_size_handheld && !Streamline::FrameGenSession() && !Streamline::FrameGenNgxSession();
 #endif
     // Balanced's scene is padded, which only DLSS takes.
     const auto scale = Settings::AppliedOcarinaRenderScale();

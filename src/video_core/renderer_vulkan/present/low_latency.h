@@ -26,8 +26,8 @@ public:
 
     /// Configures low-latency sleep mode on `swapchain`. Safe to call on every swapchain
     /// creation or when toggling DLSS-G on/off.
-    void ConfigureSwapchain(VkSwapchainKHR swapchain, bool enabled, bool boost = false,
-                            u32 minimum_interval_us = 0);
+    [[nodiscard]] bool ConfigureSwapchain(VkSwapchainKHR swapchain, bool enabled,
+                                          bool boost = false, u32 minimum_interval_us = 0);
 
     /// Sleeps until the driver wants the next frame started (bounded wait, never deadlocks on a
     /// hidden window).
