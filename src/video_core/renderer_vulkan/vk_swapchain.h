@@ -19,6 +19,7 @@
 
 #include "common/common_types.h"
 #include "common/settings_enums.h"
+#include "video_core/renderer_vulkan/present/low_latency.h"
 #include "video_core/renderer_vulkan/vk_present_recovery.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -113,9 +114,20 @@ public:
     };
 
     /// Presents the rendered image to the swapchain. A non-zero `present_id` is chained as the
-    /// present's id when the swapchain has ids (HasPresentIds). Returns whether the present was
-    /// accepted (VK_SUCCESS or VK_SUBOPTIMAL_KHR): only then can its id be waited for.
-    bool Present(VkSemaphore render_semaphore, u64 present_id = 0);
+    /// present's id when the swapchain has ids (HasPresentIds). `low_latency_id` is used for
+    /// VK_NV_low_latency2 markers and VkPresentIdKHR when Reflex is active (out_of_band for
+    /// generated frames). Returns whether the present was accepted (VK_SUCCESS or
+    /// VK_SUBOPTIMAL_KHR): only then can its id be waited for.
+    bool Present(VkSemaphore render_semaphore, u64 present_id = 0, u64 low_latency_id = 0,
+                 bool out_of_band = false);
+
+    /// NVIDIA Reflex (VK_NV_low_latency2) frame begin: sleeps until the driver is ready and sets
+    /// SimulationStart, SimulationEnd and RenderSubmitStart markers. Returns the real frame's
+    /// present id (a multiple of 8, leaving room before it for generated frames), or 0 when off.
+    [[nodiscard]] u64 LowLatencyBeginFrame(bool active);
+
+    /// Sets RenderSubmitEnd for `present_id`.
+    void LowLatencyEndRenderSubmit(u64 present_id);
 
     /// Asks for presents that carry ids and can be waited for. A swapchain made without them is
     /// recreated for it once (NeedsRecreation); nothing is recreated to drop them.
@@ -320,6 +332,11 @@ private:
     bool surface_lost{};
 
     PresentRecovery recovery;
+
+    LowLatency low_latency;
+    bool low_latency_enabled{};
+    std::atomic<u64> low_latency_frame{};
+    u64 low_latency_last_present_id{};
 
     /// Held for each use of the swapchain handle that Vulkan wants synchronized: acquires,
     /// presents, present waits and its destruction.

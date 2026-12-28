@@ -206,6 +206,8 @@ add_library(video_core STATIC
     renderer_vulkan/present/hdr_convert.h
     renderer_vulkan/present/layer.cpp
     renderer_vulkan/present/layer.h
+    renderer_vulkan/present/low_latency.cpp
+    renderer_vulkan/present/low_latency.h
     renderer_vulkan/present/present_push_constants.h
     renderer_vulkan/present/smaa.cpp
     renderer_vulkan/present/smaa.h
@@ -727,10 +729,15 @@ if (ENABLE_NVIDIA_DLSS)
         message(STATUS "NVIDIA DLSS through Streamline: ${STREAMLINE_INCLUDE_DIR}")
     else()
         target_sources(video_core PRIVATE
+            renderer_vulkan/present/dlssg_frame_gen.cpp
+            renderer_vulkan/present/dlssg_frame_gen.h
             vulkan_common/ngx.cpp
             vulkan_common/ngx.h
+            vulkan_common/ngx_frame_gen.h
             vulkan_common/streamline_ngx.cpp
         )
+        # DLSS Frame Generation on Linux through NGX
+        target_compile_definitions(video_core PUBLIC HAS_DLSSG)
         # SYSTEM: Lichii's warnings are not for NVIDIA's headers.
         target_include_directories(video_core SYSTEM PRIVATE "${STREAMLINE_INCLUDE_DIR}")
         message(STATUS "NVIDIA DLSS through the driver's NGX: ${STREAMLINE_INCLUDE_DIR}")

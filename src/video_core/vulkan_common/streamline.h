@@ -24,11 +24,13 @@ struct DlssFiles {
     std::filesystem::path folder;     ///< Where the loader is, or where it should go
     bool unusable_folder{};           ///< NVIDIA's Linux driver can't open the folder
     std::filesystem::path interposer; ///< sl.interposer.dll (Streamline's loader)
-    std::filesystem::path model;      ///< nvngx_dlss.dll next to the loader
-    std::filesystem::path app_model;  ///< Newest DLSS the NVIDIA app downloaded
+    std::filesystem::path model;           ///< nvngx_dlss.dll or libnvidia-ngx-dlss.so.*
+    std::filesystem::path app_model;       ///< Newest DLSS the NVIDIA app downloaded
+    std::filesystem::path frame_gen_model; ///< libnvidia-ngx-dlssg.so.* on Linux
     std::string interposer_version;
     std::string model_version;
     std::string app_model_version;
+    std::string frame_gen_model_version;
     /// File names of the Streamline plugins DLSS needs (DlssPluginFiles) that are not in the
     /// loader's folder.
     std::vector<std::string> dlss_missing;
@@ -117,6 +119,24 @@ bool AttachDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice devic
 
 /// Why FrameGenSession() is false, for the log.
 [[nodiscard]] std::string FrameGenUnavailableReason();
+
+/// Linux NGX DLSS Frame Generation (no Streamline swapchain hook): DLSS-G is available for this
+/// session through the driver's NGX library and runs inside Lichii's FrameGen pipeline.
+#ifdef _WIN32
+[[nodiscard]] inline bool FrameGenNgxSession() {
+    return false;
+}
+[[nodiscard]] inline bool FrameGenNgxActive() {
+    return false;
+}
+[[nodiscard]] inline u32 FrameGenNgxMaxGenerated() {
+    return 0;
+}
+#else
+[[nodiscard]] bool FrameGenNgxSession();
+[[nodiscard]] bool FrameGenNgxActive();
+[[nodiscard]] u32 FrameGenNgxMaxGenerated();
+#endif
 
 /// DLSS-G finds the game's window from the surface its swapchain is made for, and Streamline only
 /// learns a surface's window when the surface is created through sl.interposer.dll, which works

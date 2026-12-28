@@ -946,6 +946,11 @@ FN_MAX_LIMIT_LIST
         return present_id2_features.presentId2 && present_wait2_features.presentWait2;
     }
 
+    /// Returns true if VK_NV_low_latency2 is enabled on the device (NVIDIA Reflex).
+    bool IsNvLowLatency2Supported() const {
+        return nv_low_latency2;
+    }
+
     /// Returns true if VK_EXT_hdr_metadata is enabled.
     bool IsExtHdrMetadataEnabled() const {
         return extensions.hdr_metadata;
@@ -1783,6 +1788,7 @@ private:
     VkPhysicalDevicePresentWaitFeaturesKHR present_wait_features{};
     VkPhysicalDevicePresentId2FeaturesKHR present_id2_features{};
     VkPhysicalDevicePresentWait2FeaturesKHR present_wait2_features{};
+    bool nv_low_latency2{};
     /// Enabled as the driver reports them (VK_KHR_portability_subset devices only).
     PortabilitySubsetFeatures portability_subset_features{};
     VkPhysicalDeviceProperties2 properties2{};

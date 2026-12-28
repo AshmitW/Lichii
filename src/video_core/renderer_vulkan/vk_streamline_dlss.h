@@ -93,6 +93,10 @@ public:
 
 private:
     void CreateOutput(VkExtent2D upscale_size);
+#ifndef _WIN32
+    void EnsureFrameGenSnapshots(VkExtent2D render_size, VkFormat depth_format,
+                                 VkFormat motion_format);
+#endif
 
     const Device& device;
     Scheduler& scheduler;
@@ -110,6 +114,15 @@ private:
     u32 frame_index{};
     vk::Image output_image;
     vk::ImageView output_view;
+#ifndef _WIN32
+    vk::Image fg_depth_image;
+    vk::ImageView fg_depth_view;
+    VkFormat fg_depth_format{VK_FORMAT_UNDEFINED};
+    vk::Image fg_motion_image;
+    vk::ImageView fg_motion_view;
+    VkFormat fg_motion_format{VK_FORMAT_UNDEFINED};
+    VkExtent2D fg_snapshot_extent{};
+#endif
     vk::Sampler point_sampler;
     vk::Sampler linear_sampler;
     std::atomic<bool> failed{};

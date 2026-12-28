@@ -9,7 +9,9 @@
 #define NGX_EXPORT extern "C" [[gnu::visibility("default")]]
 
 namespace Vulkan::Ngx {
-struct Feature {};
+struct Feature {
+    u32 type{};
+};
 } // namespace Vulkan::Ngx
 
 namespace {
@@ -199,6 +201,8 @@ NGX_EXPORT Result NVSDK_NGX_VULKAN_AllocateParameters(Parameters** parameters) {
 NGX_EXPORT Result NVSDK_NGX_VULKAN_GetCapabilityParameters(Parameters** parameters) {
     NVSDK_NGX_VULKAN_AllocateParameters(parameters);
     (*parameters)->Set("SuperSampling.Available", fake.available);
+    (*parameters)->Set("FrameGeneration.Available", fake.fg_available);
+    (*parameters)->Set("DLSSG.MultiFrameCountMax", fake.fg_max_generated);
     (*parameters)->Set("DLSSOptimalSettingsCallback", reinterpret_cast<void*>(&GetOptimalSettings));
     (*parameters)->Set("DLSSGetStatsCallback", reinterpret_cast<void*>(&GetStats));
     return SUCCESS;
@@ -212,16 +216,25 @@ NGX_EXPORT Result NVSDK_NGX_VULKAN_DestroyParameters(Parameters* parameters) {
 
 NGX_EXPORT Result NVSDK_NGX_VULKAN_CreateFeature1(VkDevice, VkCommandBuffer, u32 feature,
                                                   Parameters* parameters, Feature** handle) {
-    if (feature != SUPER_SAMPLING) {
-        return INVALID_PARAMETER;
+    if (feature == SUPER_SAMPLING) {
+        fake.created.push_back(static_cast<const FakeParameters*>(parameters)->values);
+        if (!Succeeded(fake.create_result)) {
+            return fake.create_result;
+        }
+        ++fake.features;
+        *handle = new Feature{feature};
+        return SUCCESS;
     }
-    fake.created.push_back(static_cast<const FakeParameters*>(parameters)->values);
-    if (!Succeeded(fake.create_result)) {
-        return fake.create_result;
+    if (feature == FRAME_GENERATION) {
+        fake.fg_created.push_back(static_cast<const FakeParameters*>(parameters)->values);
+        if (!Succeeded(fake.fg_create_result)) {
+            return fake.fg_create_result;
+        }
+        ++fake.features;
+        *handle = new Feature{feature};
+        return SUCCESS;
     }
-    ++fake.features;
-    *handle = new Feature;
-    return SUCCESS;
+    return INVALID_PARAMETER;
 }
 
 NGX_EXPORT Result NVSDK_NGX_VULKAN_ReleaseFeature(Feature* handle) {
@@ -233,9 +246,23 @@ NGX_EXPORT Result NVSDK_NGX_VULKAN_ReleaseFeature(Feature* handle) {
     return SUCCESS;
 }
 
-NGX_EXPORT Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer cmdbuf, const Feature*,
+NGX_EXPORT Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer cmdbuf, const Feature* handle,
                                                    Parameters* parameters, void*) {
     const auto& given = *static_cast<const FakeParameters*>(parameters);
+    if (handle && handle->type == FRAME_GENERATION) {
+        const auto& evaluation = fake.fg_evaluations.emplace_back(Tests::FakeNgx::FrameGenEvaluation{
+            .values = given.values,
+            .backbuffer = Image(given, "DLSSG.Backbuffer"),
+            .depth = Image(given, "DLSSG.Depth"),
+            .motion = Image(given, "DLSSG.MVecs"),
+            .output = Image(given, "DLSSG.OutputInterpolated"),
+        });
+        if (!Succeeded(fake.fg_evaluate_result)) {
+            return fake.fg_evaluate_result;
+        }
+        FillOutput(cmdbuf, evaluation.output);
+        return SUCCESS;
+    }
     const auto& evaluation = fake.evaluations.emplace_back(Tests::FakeNgx::Evaluation{
         .values = given.values,
         .color = Image(given, "Color"),

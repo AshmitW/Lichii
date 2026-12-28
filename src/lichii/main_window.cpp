@@ -302,7 +302,7 @@ static void KeepOnScreen(QWidget* window) {
 #include "video_core/gpu.h"
 #include "video_core/renderer_base.h"
 #include "video_core/shader_notify.h"
-#ifdef HAS_DLSSG
+#if defined(HAS_DLSSG) && defined(_WIN32)
 #include "video_core/vulkan_common/streamline.h"
 #include "video_core/vulkan_common/streamline_frame_gen.h"
 #endif
@@ -8610,7 +8610,7 @@ void MainWindow::UpdateStatusBar() {
                                            static_cast<double>(frame_gen_ms)
                                      : 0.0;
     frame_gen_generating = frame_gen.generated_frames > frame_gen_frames;
-#ifdef HAS_DLSSG
+#if defined(HAS_DLSSG) && defined(_WIN32)
     // NVIDIA DLSS Frame Generation adds its frames after the renderer, at present.
     if (Vulkan::Streamline::FrameGenActive()) {
         const auto rates = Vulkan::Streamline::FrameGenRecentRates();
@@ -8668,7 +8668,7 @@ void MainWindow::UpdateStatusBar() {
 
     QString fpsText = tr("Game: %1 FPS").arg(std::round(results.average_game_fps), 0, 'f', 0);
     QString fpsSuffix = m_fpsSuffix;
-#ifdef HAS_DLSSG
+#if defined(HAS_DLSSG) && defined(_WIN32)
     if (Vulkan::Streamline::FrameGenActive()) {
         QString frameGen = Vulkan::Streamline::FrameGenRecentRates().generating
                                ? tr("DLSS FG")
@@ -8870,7 +8870,7 @@ void MainWindow::UpdateFrameGenButton() {
                              : ConfigurationShared::TranslateMapText(translator, type_text).toUpper();
     u32 target_rate = Settings::values.frame_gen_target_rate.GetValue();
     u32 multiplier = Settings::FrameGenMultiplier();
-#ifdef HAS_DLSSG
+#if defined(HAS_DLSSG) && defined(_WIN32)
     if (emulation_running && frame_gen_state == VideoCore::FrameGenState::NvidiaFrameGen) {
         // DLSS-G has its own hardware limit and doesn't use the target-rate pacer.
         multiplier = Vulkan::Streamline::FrameGenGenerated() + 1;

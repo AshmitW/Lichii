@@ -20,6 +20,9 @@
 #ifdef HAS_FLYHIGH
 #include "video_core/renderer_vulkan/present/flyhigh_frame_gen.h"
 #endif
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+#include "video_core/renderer_vulkan/present/dlssg_frame_gen.h"
+#endif
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 
 namespace Vulkan {
@@ -82,6 +85,11 @@ private:
     std::optional<FlyHighFrameGen> flyhigh;
     bool flyhigh_failed{};
     FlyHighSettings built_flyhigh{};
+#endif
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+    std::optional<DlssgFrameGen> dlssg;
+    bool dlssg_failed{};
+    VkColorSpaceKHR built_color_space{VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
 #endif
     FrameGenPacer pacer;
     VkExtent2D peak_guest_extent{};

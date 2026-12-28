@@ -48,6 +48,11 @@ constexpr const char* MODEL_FILE = "libnvidia-ngx-dlss.so.310.9.16";
 constexpr u64 MODEL_SIZE = 59481944;
 constexpr const char* MODEL_SHA256 =
     "30982c937afed85c96b8d313323de9a650a2eec6de1bb0f714b21750f4ce98f6";
+constexpr const char* FG_MODEL_ENTRY = "lib/Linux_x86_64/rel/libnvidia-ngx-dlssg.so.310.9.16";
+constexpr const char* FG_MODEL_FILE = "libnvidia-ngx-dlssg.so.310.9.16";
+constexpr u64 FG_MODEL_SIZE = 7391232;
+constexpr const char* FG_MODEL_SHA256 =
+    "574839cae01c835de4d5845c36ca9cf75361f8160bd52397142c36a24e29e6f7";
 
 QString Tr(const char* text) {
     return QCoreApplication::translate("NvidiaDlssPanel", text);
@@ -139,31 +144,61 @@ void NvidiaDlssPanel::showEvent(QShowEvent* event) {
 void NvidiaDlssPanel::Refresh() {
     using GraphicsPanel::Tone;
     const Streamline::DlssFiles files = Streamline::FindDlssFiles();
-    const bool ready = !files.model.empty() && !files.unusable_folder;
+    const bool has_dlss = !files.model.empty();
+    const bool has_fg = !files.frame_gen_model.empty();
+    const bool need_fg = frame_gen_wanted;
+    const bool ready = has_dlss && (!need_fg || has_fg) && !files.unusable_folder;
     if (files.unusable_folder) {
         status->SetMessage(Tr("NVIDIA's driver can't open the DLSS folder."), Tone::Warning,
                            UnusableFolder(files.folder));
-    } else {
+    } else if (ready) {
         const QString details =
-            ready
-                ? Tr("Found DLSS %1. NVIDIA's driver starts it with the game, and the log says "
+            need_fg
+                ? Tr("Found DLSS %1 and DLSS Frame Generation %2. NVIDIA's driver starts them with "
+                     "the game, and the log says why if either can't run.")
+                      .arg(QString::fromStdString(files.model_version),
+                           QString::fromStdString(files.frame_gen_model_version))
+                : Tr("Found DLSS %1. NVIDIA's driver starts it with the game, and the log says "
                      "why if it can't. DLSS and the settings below apply only when a game uses "
                      "its own DLSS. While DLSS runs, the status bar shows DLSS, its mode and its "
                      "preset.")
-                      .arg(QString::fromStdString(files.model_version))
-                : Tr("One file needed: NVIDIA DLSS (%1). Until then, games use AMD FSR 3.1.")
-                      .arg(QString::fromLatin1(MODEL_FILE));
-        status->SetMessage(
-            ready ? Tr("Installed · DLSS file found") : Tr("NVIDIA DLSS file missing."),
-            ready ? Tone::Ready : Tone::Warning,
-            details + QLatin1Char('\n') + Tr("Folder: %1").arg(PathText(files.folder)));
+                      .arg(QString::fromStdString(files.model_version));
+        status->SetMessage(need_fg ? Tr("Installed · DLSS and Frame Generation files found")
+                                   : Tr("Installed · DLSS file found"),
+                           Tone::Ready,
+                           details + QLatin1Char('\n') + Tr("Folder: %1").arg(PathText(files.folder)));
+    } else {
+        QString details;
+        if (!has_dlss && need_fg && !has_fg) {
+            details = Tr("Two files needed: NVIDIA DLSS (%1) and DLSS Frame Generation (%2).")
+                          .arg(QString::fromLatin1(MODEL_FILE), QString::fromLatin1(FG_MODEL_FILE));
+        } else if (!has_dlss) {
+            details = Tr("One file needed: NVIDIA DLSS (%1). Until then, games use AMD FSR 3.1.")
+                          .arg(QString::fromLatin1(MODEL_FILE));
+        } else {
+            details = Tr("Found DLSS %1. One more file needed for DLSS Frame Generation: %2 "
+                         "(RTX 40 or newer). Until then, frame generation uses Optical Flow.")
+                          .arg(QString::fromStdString(files.model_version),
+                               QString::fromLatin1(FG_MODEL_FILE));
+        }
+        status->SetMessage(has_dlss ? Tr("NVIDIA DLSS Frame Generation file missing.")
+                                    : Tr("NVIDIA DLSS file missing."),
+                           Tone::Warning,
+                           details + QLatin1Char('\n') + Tr("Folder: %1").arg(PathText(files.folder)));
     }
+    const u64 missing_mb = ((!has_dlss ? MODEL_SIZE : 0) + (need_fg && !has_fg ? FG_MODEL_SIZE : 0)) /
+                           (1024 * 1024);
+    download_button->setToolTip(
+        Tr("Download from NVIDIA (%1 MB)").arg(std::max<u64>(missing_mb, 1)));
     download_button->setEnabled(!ready);
 }
 
 void NvidiaDlssPanel::SetFrameGenWanted(bool wanted) {
-    // Linux has no DLSS Frame Generation (HAS_DLSSG), so there are no files to list for it.
+    if (frame_gen_wanted == wanted) {
+        return;
+    }
     frame_gen_wanted = wanted;
+    Refresh();
 }
 
 void NvidiaDlssPanel::Download() {
@@ -176,10 +211,34 @@ void NvidiaDlssPanel::Download() {
     SCOPE_EXIT {
         downloading = false;
     };
-    if (const Streamline::DlssFiles files = Streamline::FindDlssFiles(); files.unusable_folder) {
-        GraphicsPanel::ShowResult(this, Tr("NVIDIA DLSS"), UnusableFolder(files.folder),
+    const Streamline::DlssFiles existing = Streamline::FindDlssFiles();
+    if (existing.unusable_folder) {
+        GraphicsPanel::ShowResult(this, Tr("NVIDIA DLSS"), UnusableFolder(existing.folder),
                                   GraphicsPanel::Tone::Error);
         return;
+    }
+    struct WantedFile {
+        const char* entry;
+        const char* filename;
+        u64 size;
+        const char* sha256;
+    };
+    std::vector<WantedFile> wanted;
+    if (existing.model.empty()) {
+        wanted.push_back({MODEL_ENTRY, MODEL_FILE, MODEL_SIZE, MODEL_SHA256});
+    }
+    if (frame_gen_wanted && existing.frame_gen_model.empty()) {
+        wanted.push_back({FG_MODEL_ENTRY, FG_MODEL_FILE, FG_MODEL_SIZE, FG_MODEL_SHA256});
+    }
+    if (wanted.empty()) {
+        Refresh();
+        return;
+    }
+    QStringList names;
+    u64 total_size = 0;
+    for (const auto& item : wanted) {
+        names.push_back(QString::fromLatin1(item.filename));
+        total_size += item.size;
     }
     const std::filesystem::path folder = Streamline::UserFolder();
     const auto fail = [this](const std::string& error) {
@@ -210,8 +269,8 @@ void NvidiaDlssPanel::Download() {
     if (!GraphicsPanel::ConfirmDownload(
             this, Tr("Download NVIDIA DLSS"),
             Tr("Lichii will download %1 from NVIDIA's DLSS repository on GitHub into %2.\n\n"
-               "The file is NVIDIA's, under NVIDIA's licence terms below.")
-                .arg(QString::fromLatin1(MODEL_FILE), PathText(folder)),
+               "The files are NVIDIA's, under NVIDIA's licence terms below.")
+                .arg(names.join(QStringLiteral(", ")), PathText(folder)),
             QString::fromStdString(*licence), Tr("Cancel"), Tr("Accept and Download"))) {
         return;
     }
@@ -220,38 +279,52 @@ void NvidiaDlssPanel::Download() {
                                             Tr("Downloading NVIDIA's DLSS files..."), Tr("Cancel"));
     progress.show();
     QApplication::processEvents();
-    const std::optional<std::string> model =
-        Fetch(MODEL_ENTRY, MODEL_SIZE, error, [&progress](u64 received) {
-            progress.SetValue(static_cast<int>(received * 1000 / MODEL_SIZE));
-            return GoOn(progress);
-        });
-    if (progress.WasCanceled()) {
-        return;
+    std::vector<std::pair<const char*, std::string>> downloaded;
+    downloaded.reserve(wanted.size());
+    u64 done_bytes = 0;
+    for (const auto& item : wanted) {
+        const std::optional<std::string> payload =
+            Fetch(item.entry, item.size, error, [&](u64 received) {
+                progress.SetValue(static_cast<int>((done_bytes + received) * 1000 / total_size));
+                return GoOn(progress);
+            });
+        if (progress.WasCanceled()) {
+            return;
+        }
+        if (!payload) {
+            progress.close();
+            fail(error);
+            return;
+        }
+        if (payload->size() != item.size ||
+            QCryptographicHash::hash(QByteArrayView{*payload}, QCryptographicHash::Sha256)
+                    .toHex() != QByteArrayView{item.sha256}) {
+            progress.close();
+            fail(fmt::format("{} is not the file NVIDIA released", item.filename));
+            return;
+        }
+        done_bytes += item.size;
+        downloaded.emplace_back(item.filename, *payload);
     }
     progress.close();
-    if (!model) {
-        fail(error);
-        return;
-    }
-    if (model->size() != MODEL_SIZE ||
-        QCryptographicHash::hash(QByteArrayView{*model}, QCryptographicHash::Sha256).toHex() !=
-            QByteArrayView{MODEL_SHA256}) {
-        fail(fmt::format("{} is not the file NVIDIA released", MODEL_FILE));
-        return;
-    }
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
-    if (!Save(folder / LICENSE_FILE, *licence, error) ||
-        !Save(folder / MODEL_FILE, *model, error)) {
+    if (!Save(folder / LICENSE_FILE, *licence, error)) {
         fail(error);
         return;
     }
-    LOG_INFO(Frontend, "Downloaded {} from NVIDIA's DLSS repository",
-             Common::FS::PathToUTF8String(folder / MODEL_FILE));
+    for (const auto& [filename, payload] : downloaded) {
+        if (!Save(folder / filename, payload, error)) {
+            fail(error);
+            return;
+        }
+        LOG_INFO(Frontend, "Downloaded {} from NVIDIA's DLSS repository",
+                 Common::FS::PathToUTF8String(folder / filename));
+    }
     Refresh();
     GraphicsPanel::ShowResult(this, Tr("NVIDIA DLSS"),
-                              Tr("NVIDIA's DLSS file is installed in %1. NVIDIA's driver decides at "
-                                 "the next game start whether DLSS runs on this PC.")
+                              Tr("NVIDIA's DLSS files are installed in %1. NVIDIA's driver decides "
+                                 "at the next game start whether DLSS runs on this PC.")
                                   .arg(PathText(folder)),
                               GraphicsPanel::Tone::Ready);
 }

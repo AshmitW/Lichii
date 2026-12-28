@@ -40,6 +40,7 @@ struct Frame {
         color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
         present_spacing = {};
         game_frame_presents = 1;
+        low_latency_present_id = 0;
 #ifdef EGLANTINE_STREAMLINE
         frame_gen = false;
 #endif
@@ -69,6 +70,8 @@ struct Frame {
     std::chrono::nanoseconds present_spacing{};
     /// The presents that show this frame's game frame: 1 plus the frames generated for it.
     u32 game_frame_presents{1};
+    /// VK_NV_low_latency2 present id (non-zero when NVIDIA Reflex is active on Linux DLSS-G).
+    u64 low_latency_present_id{};
 #ifdef EGLANTINE_STREAMLINE
     // DLSS Frame Generation: the guest frame presented and where the guest image is in the frame.
     bool frame_gen{};

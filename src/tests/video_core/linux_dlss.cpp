@@ -33,9 +33,13 @@
 // Last: on Linux the Vulkan headers bring Xlib's macros, which break enumerators in the others.
 #include "tests/video_core/fake_ngx.h"
 #include "tests/video_core/vulkan_test_device.h"
+#include "video_core/frame_gen_choice.h"
+#include "video_core/renderer_vulkan/present/dlssg_frame_gen.h"
+#include "video_core/renderer_vulkan/present/low_latency.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_streamline_dlss.h"
+#include "video_core/vulkan_common/ngx_frame_gen.h"
 #include "video_core/vulkan_common/streamline.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 
@@ -634,6 +638,318 @@ TEST_CASE("NVIDIA's driver says whether it has DLSS", "[.nvidia_dlss]") {
     }
     CHECK_FALSE(Streamline::IsDlssAvailable());
     Settings::values.nvidia_dlss.SetValue(false);
+    for (const auto& line : Common::Log::ReadRing(0)) {
+        if (line.text.find("DLSS") != std::string::npos ||
+            line.text.find("NGX") != std::string::npos) {
+            WARN(line.text);
+        }
+    }
+    Common::Log::SetRingCapacity(0);
+}
+
+TEST_CASE("FindDlssFiles detects libnvidia-ngx-dlssg.so alongside DLSS", "[linux_dlss]") {
+    FakeDriver driver;
+    Touch(driver.Folder() / "libnvidia-ngx-dlss.so.310.9.16");
+    {
+        const auto files = Streamline::FindDlssFiles();
+        CHECK(files.model_version == "310.9.16");
+        CHECK(files.frame_gen_model.empty());
+        CHECK_FALSE(files.frame_gen_missing.empty());
+    }
+    Touch(driver.Folder() / "libnvidia-ngx-dlssg.so.310.9.16");
+    {
+        const auto files = Streamline::FindDlssFiles();
+        CHECK(files.frame_gen_model_version == "310.9.16");
+        CHECK(files.frame_gen_missing.empty());
+    }
+}
+
+TEST_CASE("Linux NGX probes DLSS-G availability and MultiFrameCountMax", "[linux_dlss]") {
+    FakeDriver driver;
+    Touch(driver.Folder() / "libnvidia-ngx-dlss.so.310.9.16");
+    Touch(driver.Folder() / "libnvidia-ngx-dlssg.so.310.9.16");
+    driver->fg_available = 1;
+    driver->fg_max_generated = 3;
+    Settings::SetCurrentProgramID(VideoCore::OCARINA_PROGRAM_ID);
+    REQUIRE(Streamline::Start(nullptr));
+    {
+        const VulkanTestDevice test;
+        CHECK(Streamline::IsDlssAvailable());
+        CHECK(Streamline::FrameGenNgxSession());
+        CHECK(Streamline::FrameGenNgxMaxGenerated() == 3);
+    }
+    CHECK_FALSE(Streamline::FrameGenNgxSession());
+    CHECK(Streamline::FrameGenNgxMaxGenerated() == 0);
+    Settings::SetCurrentProgramID(0);
+}
+
+TEST_CASE("DlssgFrameGen evaluates multi-frame sets, pauses without inputs, and resets on resume",
+          "[linux_dlss]") {
+    FakeDriver driver;
+    Touch(driver.Folder() / "libnvidia-ngx-dlss.so.310.9.16");
+    Touch(driver.Folder() / "libnvidia-ngx-dlssg.so.310.9.16");
+    driver->fg_available = 1;
+    driver->fg_max_generated = 3;
+    Settings::SetCurrentProgramID(VideoCore::OCARINA_PROGRAM_ID);
+    REQUIRE(Streamline::Start(nullptr));
+    {
+        const VulkanTestDevice test;
+        Vulkan::MemoryAllocator allocator{*test.device};
+        Vulkan::StateTracker state_tracker;
+        Vulkan::Scheduler scheduler{*test.device, state_tracker};
+
+        const VkExtent2D extent{64, 64};
+        const auto make_img = [&](VkImageUsageFlags usage) {
+            return allocator.CreateImage(VkImageCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                .imageType = VK_IMAGE_TYPE_2D,
+                .format = VK_FORMAT_R8G8B8A8_UNORM,
+                .extent = {extent.width, extent.height, 1},
+                .mipLevels = 1,
+                .arrayLayers = 1,
+                .samples = VK_SAMPLE_COUNT_1_BIT,
+                .tiling = VK_IMAGE_TILING_OPTIMAL,
+                .usage = usage,
+                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            });
+        };
+        const auto make_view = [&](VkImage img) {
+            return test.device->GetLogical().CreateImageView(VkImageViewCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                .image = img,
+                .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                .format = VK_FORMAT_R8G8B8A8_UNORM,
+                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+            });
+        };
+
+        auto source = make_img(VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        auto dst = make_img(VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        auto depth = make_img(VK_IMAGE_USAGE_SAMPLED_BIT);
+        auto depth_view = make_view(*depth);
+        auto motion = make_img(VK_IMAGE_USAGE_SAMPLED_BIT);
+        auto motion_view = make_view(*motion);
+
+        scheduler.RequestOutsideRenderPassOperationContext();
+        scheduler.Record([src = *source](Vulkan::vk::CommandBuffer cmd) {
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+                                VkImageMemoryBarrier{
+                                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                                    .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                                    .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                    .image = src,
+                                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                                });
+        });
+
+        const auto push_inputs = [&] {
+            Streamline::StoreNgxFrameGenInputs({
+                .depth = {*depth_view, *depth, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                          VK_FORMAT_R8G8B8A8_UNORM, extent.width, extent.height, 0, false},
+                .motion = {*motion_view, *motion, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                           VK_FORMAT_R8G8B8A8_UNORM, extent.width, extent.height, 0, false},
+                .render_extent = extent,
+                .camera = {},
+            });
+        };
+
+        Vulkan::DlssgFrameGen fg{*test.device, allocator, extent, VK_FORMAT_R8G8B8A8_UNORM, false,
+                                 3};
+        const VkRect2D rect{.offset = {0, 0}, .extent = extent};
+
+        // Frame 1: 3x multi-frame generation (2 generated frames), reset=1
+        push_inputs();
+        REQUIRE(fg.Process(scheduler, *source, rect, 2, true) == 2);
+        fg.Generate(scheduler, *dst, 0);
+        fg.Generate(scheduler, *dst, 1);
+        scheduler.Finish();
+
+        REQUIRE(driver->fg_created.size() == 1);
+        REQUIRE(driver->fg_evaluations.size() == 2);
+        CHECK(std::get<unsigned int>(driver->fg_evaluations[0].values.at("DLSSG.MultiFrameCount")) ==
+              2);
+        CHECK(std::get<unsigned int>(driver->fg_evaluations[0].values.at("DLSSG.MultiFrameIndex")) ==
+              1);
+        CHECK(std::get<unsigned int>(driver->fg_evaluations[1].values.at("DLSSG.MultiFrameIndex")) ==
+              2);
+        CHECK(std::get<unsigned int>(driver->fg_evaluations[0].values.at("DLSSG.Reset")) == 1);
+
+        // Frame 2: steady state, reset=0
+        push_inputs();
+        REQUIRE(fg.Process(scheduler, *source, rect, 3, true) == 3);
+        scheduler.Finish();
+        REQUIRE(driver->fg_evaluations.size() == 5);
+        CHECK(std::get<unsigned int>(driver->fg_evaluations[2].values.at("DLSSG.Reset")) == 0);
+        CHECK(std::get<unsigned int>(driver->fg_evaluations[4].values.at("DLSSG.MultiFrameIndex")) ==
+              3);
+
+        // Frame 3: menu/cutscene with no inputs -> pauses (0 generated), no NGX eval
+        REQUIRE(fg.Process(scheduler, *source, rect, 2, true) == 0);
+        CHECK(driver->fg_evaluations.size() == 5);
+
+        // Frame 4: gameplay resumes -> reset=1 again
+        push_inputs();
+        REQUIRE(fg.Process(scheduler, *source, rect, 1, true) == 1);
+        scheduler.Finish();
+        REQUIRE(driver->fg_evaluations.size() == 6);
+        CHECK(std::get<unsigned int>(driver->fg_evaluations[5].values.at("DLSSG.Reset")) == 1);
+
+        // LowLatency safely reports unsupported on software Vulkan
+        Vulkan::LowLatency ll{*test.device};
+        CHECK_FALSE(ll.IsSupported());
+        ll.Sleep(VK_NULL_HANDLE);
+    }
+    CHECK(driver->features == 0);
+    CHECK(driver->parameters == 0);
+    Settings::SetCurrentProgramID(0);
+}
+
+// Offscreen RTX 40/50 probe: VK_DRIVER_FILES=<NVIDIA ICD> EDEN_STREAMLINE_DIR=<folder>
+// build/bin/tests "[.nvidia_dlssg]"
+TEST_CASE("NVIDIA's driver runs DLSS Frame Generation on synthetic frames", "[.nvidia_dlssg]") {
+    if (dlopen(FAKE_NGX_LIBRARY, RTLD_NOW | RTLD_NOLOAD)) {
+        SKIP("Run this test alone: the stand-in for NVIDIA's library is loaded in this process");
+    }
+    Tests::InitializeTestLog();
+    Common::Log::SetRingCapacity(2000);
+    Settings::values.nvidia_dlss.SetValue(true);
+    Settings::SetCurrentProgramID(VideoCore::OCARINA_PROGRAM_ID);
+    {
+        REQUIRE(Streamline::Start(nullptr));
+        const VulkanTestDevice test;
+        INFO(test.device->GetModelName());
+        REQUIRE(Streamline::IsDlssAvailable());
+        REQUIRE(Streamline::FrameGenNgxSession());
+        const u32 max_gen = Streamline::FrameGenNgxMaxGenerated();
+        WARN(fmt::format("GPU: {}, MultiFrameCountMax: {}", test.device->GetModelName(), max_gen));
+        CHECK(max_gen >= 1);
+
+        Vulkan::MemoryAllocator allocator{*test.device};
+        Vulkan::StateTracker state_tracker;
+        Vulkan::Scheduler scheduler{*test.device, state_tracker};
+
+        const VkExtent2D extent{1280, 720};
+        const auto run_format = [&](VkFormat format, bool hdr, const char* label) {
+            const auto make_img = [&](VkFormat fmt, VkImageUsageFlags usage) {
+                return allocator.CreateImage(VkImageCreateInfo{
+                    .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                    .imageType = VK_IMAGE_TYPE_2D,
+                    .format = fmt,
+                    .extent = {extent.width, extent.height, 1},
+                    .mipLevels = 1,
+                    .arrayLayers = 1,
+                    .samples = VK_SAMPLE_COUNT_1_BIT,
+                    .tiling = VK_IMAGE_TILING_OPTIMAL,
+                    .usage = usage,
+                    .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                    .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                });
+            };
+            const auto make_view = [&](VkImage img, VkFormat fmt, VkImageAspectFlags aspect) {
+                return test.device->GetLogical().CreateImageView(VkImageViewCreateInfo{
+                    .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                    .image = img,
+                    .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                    .format = fmt,
+                    .subresourceRange = {aspect, 0, 1, 0, 1},
+                });
+            };
+
+            auto source = make_img(format, VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                               VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+            auto dst = make_img(format, VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+            auto depth = make_img(VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT |
+                                                            VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+            auto depth_view = make_view(*depth, VK_FORMAT_D32_SFLOAT, VK_IMAGE_ASPECT_DEPTH_BIT);
+            auto motion = make_img(VK_FORMAT_R16G16_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT |
+                                                                VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+            auto motion_view =
+                make_view(*motion, VK_FORMAT_R16G16_SFLOAT, VK_IMAGE_ASPECT_COLOR_BIT);
+
+            scheduler.RequestOutsideRenderPassOperationContext();
+            scheduler.Record([src = *source, d = *depth, m = *motion](Vulkan::vk::CommandBuffer cmd) {
+                const std::array barriers{
+                    VkImageMemoryBarrier{
+                        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                        .image = src,
+                        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                    },
+                    VkImageMemoryBarrier{
+                        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                        .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                        .image = d,
+                        .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1},
+                    },
+                    VkImageMemoryBarrier{
+                        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                        .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                        .image = m,
+                        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                    },
+                };
+                cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, {}, {}, barriers);
+            });
+
+            Streamline::NgxFrameGenCamera cam{};
+            cam.view_to_clip = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            cam.clip_to_view = cam.view_to_clip;
+            cam.clip_to_lens_clip = cam.view_to_clip;
+            cam.clip_to_prev_clip = cam.view_to_clip;
+            cam.prev_clip_to_clip = cam.view_to_clip;
+
+            const auto push = [&] {
+                Streamline::StoreNgxFrameGenInputs({
+                    .depth = {*depth_view, *depth, {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1},
+                              VK_FORMAT_D32_SFLOAT, extent.width, extent.height, 0, false},
+                    .motion = {*motion_view, *motion, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                               VK_FORMAT_R16G16_SFLOAT, extent.width, extent.height, 0, false},
+                    .render_extent = extent,
+                    .camera = cam,
+                });
+            };
+
+            Vulkan::DlssgFrameGen fg{*test.device, allocator, extent, format, hdr, max_gen};
+            const VkRect2D rect{.offset = {0, 0}, .extent = extent};
+            for (u32 count = 1; count <= max_gen; ++count) {
+                push();
+                const size_t made = fg.Process(scheduler, *source, rect, count, true);
+                REQUIRE(made == count);
+                for (size_t i = 0; i < made; ++i) {
+                    fg.Generate(scheduler, *dst, i);
+                }
+                scheduler.Finish();
+                CHECK_FALSE(fg.Failed());
+            }
+            WARN(fmt::format("DLSS-G {} ({}x{}): 2x..{}x OK (failed={})", label, extent.width,
+                             extent.height, max_gen + 1, fg.Failed()));
+        };
+
+        run_format(VK_FORMAT_B8G8R8A8_UNORM, false, "SDR BGRA8");
+        run_format(VK_FORMAT_R8G8B8A8_UNORM, false, "SDR RGBA8");
+        run_format(VK_FORMAT_A2B10G10R10_UNORM_PACK32, true, "HDR10 A2B10G10R10");
+    }
+    Settings::values.nvidia_dlss.SetValue(false);
+    Settings::SetCurrentProgramID(0);
     for (const auto& line : Common::Log::ReadRing(0)) {
         if (line.text.find("DLSS") != std::string::npos ||
             line.text.find("NGX") != std::string::npos) {

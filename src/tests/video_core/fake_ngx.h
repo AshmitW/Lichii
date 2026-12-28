@@ -28,12 +28,24 @@ struct FakeNgx {
         Vulkan::Ngx::ImageResource output;
     };
 
+    struct FrameGenEvaluation {
+        NgxValues values;
+        Vulkan::Ngx::ImageResource backbuffer;
+        Vulkan::Ngx::ImageResource depth;
+        Vulkan::Ngx::ImageResource motion;
+        Vulkan::Ngx::ImageResource output;
+    };
+
     // Its answers
     std::vector<const char*> device_extensions;
     Vulkan::Ngx::Result init_result = 1;
     Vulkan::Ngx::Result create_result = 1;
     Vulkan::Ngx::Result evaluate_result = 1;
     int available = 1;
+    int fg_available = 0;
+    u32 fg_max_generated = 1;
+    Vulkan::Ngx::Result fg_create_result = 1;
+    Vulkan::Ngx::Result fg_evaluate_result = 1;
     std::function<void()> releasing; ///< Called before a feature goes
 
     // What it was given
@@ -44,6 +56,8 @@ struct FakeNgx {
     std::vector<std::wstring> paths;
     std::vector<NgxValues> created;
     std::vector<Evaluation> evaluations;
+    std::vector<NgxValues> fg_created;
+    std::vector<FrameGenEvaluation> fg_evaluations;
     int features{};   ///< Made and not released yet
     int parameters{}; ///< Handed out and not destroyed yet
 };

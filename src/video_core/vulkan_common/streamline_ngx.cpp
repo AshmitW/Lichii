@@ -8,9 +8,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <chrono>
 #include <cstdlib>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -25,17 +27,21 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "video_core/frame_gen_choice.h"
 #include "video_core/vulkan_common/ngx.h"
+#include "video_core/vulkan_common/ngx_frame_gen.h"
 #include "video_core/vulkan_common/streamline.h"
 #include "video_core/vulkan_common/streamline_api.h"
+#include "video_core/vulkan_common/streamline_frame_gen.h"
 
 namespace Vulkan::Streamline {
 namespace {
 
 // The same as on Windows (streamline.cpp): the driver may key behaviour off it.
 constexpr const char* PROJECT_ID = "8d3e2f9a-6b41-4c7e-9a52-1f0c3b7d5e64";
-// NVIDIA's name for the DLSS file, up to its version. NGX looks for it.
+// NVIDIA's names for the DLSS files, up to their versions. NGX looks for them.
 constexpr std::string_view MODEL_PREFIX = "libnvidia-ngx-dlss.so.";
+constexpr std::string_view FG_MODEL_PREFIX = "libnvidia-ngx-dlssg.so.";
 
 constexpr std::array PRESET_HINTS{
     "DLSS.Hint.Render.Preset.DLAA",
@@ -74,7 +80,13 @@ struct State {
     std::array<const wchar_t*, 1> folders{};
     Ngx::FeatureInfo feature_info{};
     Ngx::Parameters* capabilities{}; ///< Also for the queries, which leave their answers in it
-    Ngx::Parameters* parameters{};   ///< Of the features
+    Ngx::Parameters* parameters{};   ///< Of the super-resolution features
+    Ngx::Parameters* fg_parameters{}; ///< Of the frame-generation feature
+    bool frame_gen_available{};
+    u32 frame_gen_max_generated{};
+    std::string frame_gen_reason;
+    std::mutex fg_inputs_mutex;
+    std::optional<NgxFrameGenInputs> fg_inputs;
     std::map<u32, Viewport> viewports;
 };
 
@@ -129,6 +141,27 @@ std::string UnavailableReason(const Ngx::Parameters& capabilities) {
     int result{};
     capabilities.Get("SuperSampling.FeatureInitResult", &result);
     return fmt::format("this GPU, driver or DLSS file doesn't support it (NGX result {:#x})",
+                       static_cast<u32>(result));
+}
+
+/// Why NGX has no DLSS Frame Generation on the device it runs on, for the log.
+std::string FrameGenReason(const Ngx::Parameters& capabilities, const DlssFiles& files) {
+    int needs_driver{};
+    capabilities.Get("FrameGeneration.NeedsUpdatedDriver", &needs_driver);
+    if (needs_driver != 0) {
+        int major{};
+        int minor{};
+        capabilities.Get("FrameGeneration.MinDriverVersionMajor", &major);
+        capabilities.Get("FrameGeneration.MinDriverVersionMinor", &minor);
+        return fmt::format("it needs NVIDIA driver {}.{:02} or newer", major, minor);
+    }
+    if (files.frame_gen_model.empty()) {
+        return fmt::format("there is no {}* in {} (the Graphics settings can download it)",
+                           FG_MODEL_PREFIX, Common::FS::PathToUTF8String(files.folder));
+    }
+    int result{};
+    capabilities.Get("FrameGeneration.FeatureInitResult", &result);
+    return fmt::format("this GPU, driver or DLSS-G file doesn't support it (NGX result {:#x})",
                        static_cast<u32>(result));
 }
 
@@ -413,22 +446,33 @@ DlssFiles FindDlssFiles() {
             const auto& entry = *it;
             const std::string name = Common::FS::PathToUTF8String(entry.path().filename());
             std::error_code file_ec;
-            if (!name.starts_with(MODEL_PREFIX) || !entry.is_regular_file(file_ec)) {
+            if (!entry.is_regular_file(file_ec)) {
                 continue;
             }
-            // What a download that was cut short leaves has more than digits and points. NGX tries
-            // the names in the order of their text, 310.9 before 310.10.
-            const std::string version = name.substr(MODEL_PREFIX.size());
-            if (version.find_first_not_of("0123456789.") == std::string::npos &&
-                version > files.model_version) {
-                files.folder = folder;
-                files.model = entry.path();
-                files.model_version = version;
-            }
+            const auto match_version = [&](std::string_view prefix, std::filesystem::path& out_path,
+                                           std::string& out_version) {
+                if (!name.starts_with(prefix)) {
+                    return;
+                }
+                // What a download that was cut short leaves has more than digits and points. NGX
+                // tries the names in the order of their text, 310.9 before 310.10.
+                const std::string version = name.substr(prefix.size());
+                if (version.find_first_not_of("0123456789.") == std::string::npos &&
+                    version > out_version) {
+                    files.folder = folder;
+                    out_path = entry.path();
+                    out_version = version;
+                }
+            };
+            match_version(MODEL_PREFIX, files.model, files.model_version);
+            match_version(FG_MODEL_PREFIX, files.frame_gen_model, files.frame_gen_model_version);
         }
-        if (!files.model.empty()) {
+        if (!files.model.empty() || !files.frame_gen_model.empty()) {
             break;
         }
+    }
+    if (files.frame_gen_model.empty()) {
+        files.frame_gen_missing.emplace_back("libnvidia-ngx-dlssg.so");
     }
     files.unusable_folder = !NgxPath(files.folder);
     return files;
@@ -533,6 +577,27 @@ bool AttachDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice devic
         !Ngx::Succeeded(result) || !state.parameters) {
         return fail(fmt::format("NGX has no parameters for it ({:#x})", result));
     }
+    int fg_available{};
+    state.capabilities->Get("FrameGeneration.Available", &fg_available);
+    if (fg_available != 0 && !files.frame_gen_model.empty()) {
+        if (const Ngx::Result result = state.ngx->allocate_parameters(&state.fg_parameters);
+            Ngx::Succeeded(result) && state.fg_parameters) {
+            unsigned int max_gen{};
+            state.capabilities->Get("DLSSG.MultiFrameCountMax", &max_gen);
+            state.frame_gen_max_generated = std::max(max_gen, 1u);
+            state.frame_gen_available = true;
+            state.frame_gen_reason.clear();
+            LOG_INFO(Render_Vulkan,
+                     "NVIDIA DLSS Frame Generation is available through the driver's NGX "
+                     "(DLSS-G file: {}, up to {} generated frames per real frame)",
+                     files.frame_gen_model_version, state.frame_gen_max_generated);
+        } else {
+            state.frame_gen_reason =
+                fmt::format("NGX could not allocate DLSS-G parameters ({:#x})", result);
+        }
+    } else {
+        state.frame_gen_reason = FrameGenReason(*state.capabilities, files);
+    }
     LOG_INFO(Render_Vulkan, "NVIDIA DLSS is available through the driver's NGX (DLSS file: {})",
              files.model.empty() ? "none" : files.model_version);
     return true;
@@ -551,12 +616,17 @@ void Stop() {
         ReleaseFeature(viewport);
     }
     state.viewports.clear();
-    for (Ngx::Parameters** const parameters : {&state.parameters, &state.capabilities}) {
+    for (Ngx::Parameters** const parameters :
+         {&state.fg_parameters, &state.parameters, &state.capabilities}) {
         if (*parameters) {
             state.ngx->destroy_parameters(*parameters);
             *parameters = nullptr;
         }
     }
+    state.frame_gen_available = false;
+    state.frame_gen_max_generated = 0;
+    state.frame_gen_reason.clear();
+    ResetNgxFrameGenInputs();
     if (state.device) {
         s32 in_use{};
         const Ngx::Result result = state.ngx->shutdown(state.device, &in_use);
@@ -577,7 +647,7 @@ const Api& GetApi() {
     return api;
 }
 
-// DLSS Frame Generation comes with Streamline (HAS_DLSSG), so there is none here.
+// Streamline swapchain hooking is Windows-only; Linux runs DLSS-G inside Vulkan::FrameGen.
 
 bool FrameGenPending() {
     return false;
@@ -599,6 +669,202 @@ bool FrameGenSession() {
 
 bool FrameGenActive() {
     return false;
+}
+
+std::string FrameGenUnavailableReason() {
+    const State& state = GetState();
+    if (!state.started) {
+        return "NVIDIA NGX did not start";
+    }
+    return state.frame_gen_reason;
+}
+
+bool FrameGenNgxSession() {
+    const State& state = GetState();
+    return state.frame_gen_available &&
+           Settings::GetCurrentProgramID() == VideoCore::OCARINA_PROGRAM_ID;
+}
+
+bool FrameGenNgxActive() {
+    return FrameGenNgxSession() && Settings::values.frame_gen.GetValue() &&
+           Settings::values.frame_gen_type.GetValue() == Settings::FrameGenType::NvidiaDlssG;
+}
+
+u32 FrameGenNgxMaxGenerated() {
+    const State& state = GetState();
+    return state.frame_gen_available ? state.frame_gen_max_generated : 0;
+}
+
+void StoreNgxFrameGenInputs(const NgxFrameGenInputs& inputs) {
+    State& state = GetState();
+    std::scoped_lock lock{state.fg_inputs_mutex};
+    state.fg_inputs = inputs;
+}
+
+std::optional<NgxFrameGenInputs> TakeNgxFrameGenInputs() {
+    State& state = GetState();
+    std::scoped_lock lock{state.fg_inputs_mutex};
+    std::optional<NgxFrameGenInputs> taken = std::move(state.fg_inputs);
+    state.fg_inputs.reset();
+    return taken;
+}
+
+void ResetNgxFrameGenInputs() {
+    State& state = GetState();
+    std::scoped_lock lock{state.fg_inputs_mutex};
+    state.fg_inputs.reset();
+}
+
+Ngx::Feature* CreateNgxFrameGenFeature(VkCommandBuffer cmdbuf, VkExtent2D backbuffer,
+                                       VkFormat format, VkExtent2D render_extent) {
+    const auto lock = LockStreamline();
+    State& state = GetState();
+    if (!state.frame_gen_available || !state.ngx || !state.fg_parameters || !state.device) {
+        return nullptr;
+    }
+    Ngx::Parameters& parameters = *state.fg_parameters;
+    parameters.Reset();
+    parameters.Set("CreationNodeMask", 1u);
+    parameters.Set("VisibilityNodeMask", 1u);
+    parameters.Set("Width", backbuffer.width);
+    parameters.Set("Height", backbuffer.height);
+    parameters.Set("DLSSG.Width", backbuffer.width);
+    parameters.Set("DLSSG.Height", backbuffer.height);
+    parameters.Set("DLSSG.BackbufferFormat", static_cast<u32>(format));
+    parameters.Set("DLSSG.InternalWidth", render_extent.width);
+    parameters.Set("DLSSG.InternalHeight", render_extent.height);
+    parameters.Set("DLSSG.DynamicResolution", 0u);
+    Ngx::Feature* handle{};
+    const auto start = std::chrono::steady_clock::now();
+    if (const Ngx::Result result = state.ngx->create_feature(
+            state.device, cmdbuf, Ngx::FRAME_GENERATION, &parameters, &handle);
+        !Ngx::Succeeded(result) || !handle) {
+        LOG_ERROR(Render_Vulkan,
+                  "NVIDIA DLSS-G: NGX could not create frame generation for {}x{} (format {}, "
+                  "render {}x{}, NGX result {:#x})",
+                  backbuffer.width, backbuffer.height, static_cast<u32>(format),
+                  render_extent.width, render_extent.height, result);
+        return nullptr;
+    }
+    LOG_INFO(Render_Vulkan, "NVIDIA DLSS-G: NGX created frame generation feature in {} ms",
+             std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::steady_clock::now() - start)
+                 .count());
+    return handle;
+}
+
+bool EvaluateNgxFrameGen(VkCommandBuffer cmdbuf, Ngx::Feature* feature,
+                         const NgxFrameGenEval& eval) {
+    const auto lock = LockStreamline();
+    State& state = GetState();
+    if (!feature || !state.ngx || !state.fg_parameters) {
+        return false;
+    }
+    Ngx::Parameters& parameters = *state.fg_parameters;
+    Ngx::ImageResource backbuffer = eval.backbuffer;
+    Ngx::ImageResource output = eval.output;
+    Ngx::ImageResource depth = eval.depth;
+    Ngx::ImageResource motion = eval.motion;
+    NgxFrameGenCamera cam = eval.camera;
+
+    parameters.Set("DLSSG.Backbuffer", static_cast<void*>(&backbuffer));
+    parameters.Set("DLSSG.OutputInterpolated", static_cast<void*>(&output));
+    parameters.Set("DLSSG.Depth", static_cast<void*>(&depth));
+    parameters.Set("DLSSG.MVecs", static_cast<void*>(&motion));
+    parameters.Set("DLSSG.HUDLess", static_cast<void*>(nullptr));
+    parameters.Set("DLSSG.UI", static_cast<void*>(nullptr));
+    parameters.Set("DLSSG.UIAlpha", static_cast<void*>(nullptr));
+    parameters.Set("DLSSG.BidirectionalDistortionField", static_cast<void*>(nullptr));
+    parameters.Set("DLSSG.OutputReal", static_cast<void*>(nullptr));
+    parameters.Set("DLSSG.OutputDisableInterpolation", static_cast<void*>(nullptr));
+
+    parameters.Set("DLSSG.MultiFrameCount", eval.multi_frame_count);
+    parameters.Set("DLSSG.MultiFrameIndex", eval.multi_frame_index);
+    parameters.Set("DLSSG.BackbufferFrameID", static_cast<unsigned long long>(eval.frame_id));
+
+    parameters.Set("DLSSG.CameraViewToClip", static_cast<void*>(cam.view_to_clip.data()));
+    parameters.Set("DLSSG.ClipToCameraView", static_cast<void*>(cam.clip_to_view.data()));
+    parameters.Set("DLSSG.ClipToLensClip", static_cast<void*>(cam.clip_to_lens_clip.data()));
+    parameters.Set("DLSSG.ClipToPrevClip", static_cast<void*>(cam.clip_to_prev_clip.data()));
+    parameters.Set("DLSSG.PrevClipToClip", static_cast<void*>(cam.prev_clip_to_clip.data()));
+
+    parameters.Set("DLSSG.JitterOffsetX", cam.jitter[0]);
+    parameters.Set("DLSSG.JitterOffsetY", cam.jitter[1]);
+    parameters.Set("DLSSG.MvecScaleX", cam.mvec_scale[0]);
+    parameters.Set("DLSSG.MvecScaleY", cam.mvec_scale[1]);
+    parameters.Set("DLSSG.CameraPinholeOffsetX", cam.pinhole_offset[0]);
+    parameters.Set("DLSSG.CameraPinholeOffsetY", cam.pinhole_offset[1]);
+    parameters.Set("DLSSG.CameraPosX", cam.pos[0]);
+    parameters.Set("DLSSG.CameraPosY", cam.pos[1]);
+    parameters.Set("DLSSG.CameraPosZ", cam.pos[2]);
+    parameters.Set("DLSSG.CameraUpX", cam.up[0]);
+    parameters.Set("DLSSG.CameraUpY", cam.up[1]);
+    parameters.Set("DLSSG.CameraUpZ", cam.up[2]);
+    parameters.Set("DLSSG.CameraRightX", cam.right[0]);
+    parameters.Set("DLSSG.CameraRightY", cam.right[1]);
+    parameters.Set("DLSSG.CameraRightZ", cam.right[2]);
+    parameters.Set("DLSSG.CameraFwdX", cam.fwd[0]);
+    parameters.Set("DLSSG.CameraFwdY", cam.fwd[1]);
+    parameters.Set("DLSSG.CameraFwdZ", cam.fwd[2]);
+    parameters.Set("DLSSG.CameraNear", cam.near_plane);
+    parameters.Set("DLSSG.CameraFar", cam.far_plane);
+    parameters.Set("DLSSG.CameraFOV", cam.fov);
+    parameters.Set("DLSSG.CameraAspectRatio", cam.aspect_ratio);
+
+    parameters.Set("DLSSG.ColorBuffersHDR", eval.hdr ? 1u : 0u);
+    parameters.Set("DLSSG.DepthInverted", cam.depth_inverted ? 1u : 0u);
+    parameters.Set("DLSSG.CameraMotionIncluded", cam.camera_motion_included ? 1u : 0u);
+    parameters.Set("DLSSG.Reset", eval.reset ? 1u : 0u);
+    parameters.Set("DLSSG.AutomodeOverrideReset", 0u);
+    parameters.Set("DLSSG.NotRenderingGameFrames", 0u);
+    parameters.Set("DLSSG.OrthoProjection", 0u);
+    parameters.Set("DLSSG.MvecInvalidValue", FLT_MAX);
+    parameters.Set("DLSSG.MvecDilated", 0u);
+    parameters.Set("DLSSG.MenuDetectionEnabled", 0u);
+
+    parameters.Set("DLSSG.MVecsSubrectBaseX", 0u);
+    parameters.Set("DLSSG.MVecsSubrectBaseY", 0u);
+    parameters.Set("DLSSG.MVecsSubrectWidth", eval.render_extent.width);
+    parameters.Set("DLSSG.MVecsSubrectHeight", eval.render_extent.height);
+    parameters.Set("DLSSG.DepthSubrectBaseX", 0u);
+    parameters.Set("DLSSG.DepthSubrectBaseY", 0u);
+    parameters.Set("DLSSG.DepthSubrectWidth", eval.render_extent.width);
+    parameters.Set("DLSSG.DepthSubrectHeight", eval.render_extent.height);
+    parameters.Set("DLSSG.InputBackbufferSubrectBaseX", static_cast<u32>(eval.backbuffer_rect.offset.x));
+    parameters.Set("DLSSG.InputBackbufferSubrectBaseY", static_cast<u32>(eval.backbuffer_rect.offset.y));
+    parameters.Set("DLSSG.InputBackbufferSubrectWidth", eval.backbuffer_rect.extent.width);
+    parameters.Set("DLSSG.InputBackbufferSubrectHeight", eval.backbuffer_rect.extent.height);
+    parameters.Set("DLSSG.OutputInterpolatedSubrectBaseX", static_cast<u32>(eval.output_rect.offset.x));
+    parameters.Set("DLSSG.OutputInterpolatedSubrectBaseY", static_cast<u32>(eval.output_rect.offset.y));
+    parameters.Set("DLSSG.OutputInterpolatedSubrectWidth", eval.output_rect.extent.width);
+    parameters.Set("DLSSG.OutputInterpolatedSubrectHeight", eval.output_rect.extent.height);
+
+    const Ngx::Result result =
+        state.ngx->evaluate_feature(cmdbuf, feature, &parameters, nullptr);
+
+    // Clear all pointers to stack-local structs so NGX does not retain dangling pointers.
+    for (const char* name : {"DLSSG.Backbuffer", "DLSSG.OutputInterpolated", "DLSSG.Depth",
+                             "DLSSG.MVecs", "DLSSG.CameraViewToClip", "DLSSG.ClipToCameraView",
+                             "DLSSG.ClipToLensClip", "DLSSG.ClipToPrevClip",
+                             "DLSSG.PrevClipToClip"}) {
+        parameters.Set(name, static_cast<void*>(nullptr));
+    }
+    if (!Ngx::Succeeded(result)) {
+        LOG_ERROR(Render_Vulkan, "NVIDIA DLSS-G: NGX evaluation failed ({:#x})", result);
+        return false;
+    }
+    return true;
+}
+
+void ReleaseNgxFrameGenFeature(Ngx::Feature* feature) {
+    if (!feature) {
+        return;
+    }
+    const auto lock = LockStreamline();
+    State& state = GetState();
+    if (state.ngx) {
+        state.ngx->release_feature(feature);
+    }
 }
 
 VkSurfaceKHR CreateFrameGenSurface(VkInstance, void*) {

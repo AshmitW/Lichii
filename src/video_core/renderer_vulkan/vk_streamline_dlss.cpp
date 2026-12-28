@@ -22,6 +22,10 @@
 #include "video_core/vulkan_common/streamline.h"
 #include "video_core/vulkan_common/streamline_api.h"
 #include "video_core/vulkan_common/streamline_frame_gen.h"
+#ifndef _WIN32
+#include <vulkan/utility/vk_format_utils.h>
+#include "video_core/vulkan_common/ngx_frame_gen.h"
+#endif
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 
@@ -357,6 +361,44 @@ sl::Resource Resource(VkImage image, VkImageView view, VkFormat format, VkImageL
     return resource;
 }
 
+#ifndef _WIN32
+std::array<f32, 16> FromStreamline(const sl::float4x4& m) {
+    std::array<f32, 16> out{};
+    for (u32 row = 0; row < 4; ++row) {
+        out[row * 4 + 0] = m[row].x;
+        out[row * 4 + 1] = m[row].y;
+        out[row * 4 + 2] = m[row].z;
+        out[row * 4 + 3] = m[row].w;
+    }
+    return out;
+}
+
+Streamline::NgxFrameGenCamera ToNgxCamera(const sl::Constants& c, VkExtent2D render_size) {
+    return {
+        .view_to_clip = FromStreamline(c.cameraViewToClip),
+        .clip_to_view = FromStreamline(c.clipToCameraView),
+        .clip_to_lens_clip = FromStreamline(c.clipToLensClip),
+        .clip_to_prev_clip = FromStreamline(c.clipToPrevClip),
+        .prev_clip_to_clip = FromStreamline(c.prevClipToClip),
+        .jitter = {c.jitterOffset.x, c.jitterOffset.y},
+        .mvec_scale = {c.mvecScale.x * static_cast<f32>(render_size.width),
+                       c.mvecScale.y * static_cast<f32>(render_size.height)},
+        .pinhole_offset = {c.cameraPinholeOffset.x, c.cameraPinholeOffset.y},
+        .pos = {c.cameraPos.x, c.cameraPos.y, c.cameraPos.z},
+        .up = {c.cameraUp.x, c.cameraUp.y, c.cameraUp.z},
+        .right = {c.cameraRight.x, c.cameraRight.y, c.cameraRight.z},
+        .fwd = {c.cameraFwd.x, c.cameraFwd.y, c.cameraFwd.z},
+        .near_plane = c.cameraNear,
+        .far_plane = c.cameraFar,
+        .fov = c.cameraFOV,
+        .aspect_ratio = c.cameraAspectRatio,
+        .depth_inverted = c.depthInverted == sl::eTrue,
+        .camera_motion_included = c.cameraMotionIncluded == sl::eTrue,
+        .reset = c.reset == sl::eTrue,
+    };
+}
+#endif
+
 } // Anonymous namespace
 
 StreamlineDlssUpscaler::StreamlineDlssUpscaler(const Device& device_, Scheduler& scheduler_,
@@ -408,10 +450,73 @@ StreamlineDlssUpscaler::~StreamlineDlssUpscaler() {
     // Not scheduler.Finish(): this runs when the renderer goes away, after the game's channels are
     // released, and a submit would touch their state. Nothing more gets recorded by then.
     void(device.GetLogical().WaitIdle());
+#ifndef _WIN32
+    Streamline::ResetNgxFrameGenInputs();
+#endif
     if (Streamline::IsDlssAvailable()) {
         Streamline::GetApi().free_resources(sl::kFeatureDLSS, sl::ViewportHandle{0u});
     }
 }
+
+#ifndef _WIN32
+void StreamlineDlssUpscaler::EnsureFrameGenSnapshots(VkExtent2D render_size, VkFormat depth_format,
+                                                     VkFormat motion_format) {
+    if (fg_depth_image && fg_motion_image && fg_snapshot_extent.width == render_size.width &&
+        fg_snapshot_extent.height == render_size.height && fg_depth_format == depth_format &&
+        fg_motion_format == motion_format) {
+        return;
+    }
+    if (fg_depth_image || fg_motion_image) {
+        scheduler.Finish();
+    }
+    const auto make_image = [&](VkFormat format) {
+        return memory_allocator.CreateImage(VkImageCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .imageType = VK_IMAGE_TYPE_2D,
+            .format = format,
+            .extent = {render_size.width, render_size.height, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .queueFamilyIndexCount = 0,
+            .pQueueFamilyIndices = nullptr,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        });
+    };
+    const auto make_view = [&](VkImage image, VkFormat format, VkImageAspectFlags aspect) {
+        return device.GetLogical().CreateImageView(VkImageViewCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .image = image,
+            .viewType = VK_IMAGE_VIEW_TYPE_2D,
+            .format = format,
+            .components{},
+            .subresourceRange{
+                .aspectMask = aspect,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+        });
+    };
+    const VkImageAspectFlags depth_aspect =
+        vkuFormatHasDepth(depth_format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    fg_depth_image = make_image(depth_format);
+    fg_depth_view = make_view(*fg_depth_image, depth_format, depth_aspect);
+    fg_depth_format = depth_format;
+    fg_motion_image = make_image(motion_format);
+    fg_motion_view = make_view(*fg_motion_image, motion_format, VK_IMAGE_ASPECT_COLOR_BIT);
+    fg_motion_format = motion_format;
+    fg_snapshot_extent = render_size;
+}
+#endif
 
 void StreamlineDlssUpscaler::CreateOutput(VkExtent2D upscale_size) {
     if (output_image) {
@@ -550,9 +655,13 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
     // With frame generation the frame index is the presented frame's, and only the first
     // evaluation of a frame sets its constants.
     const bool frame_gen = Streamline::FrameGenSession();
+    const bool ngx_frame_gen = !frame_gen && Streamline::FrameGenNgxSession();
     bool frame_gen_inputs = false;
+    bool ngx_frame_gen_inputs = false;
     if (frame_gen) {
         frame_gen_inputs = in.camera && SetCamera(constants, *in.camera);
+    } else if (ngx_frame_gen) {
+        ngx_frame_gen_inputs = in.camera && SetCamera(constants, *in.camera);
     }
     const u32 index = frame_gen ? Streamline::FrameGenIndex() : frame_index++;
     const bool set_constants = !frame_gen || Streamline::ClaimFrameConstants(index, constants);
@@ -560,11 +669,43 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
         Streamline::NoteFrameGenInputs(index, in.render_size, in.depth.format,
                                        in.motion_vectors.format);
     }
+#ifndef _WIN32
+    VkImage fg_depth_handle{};
+    VkImageView fg_depth_view_handle{};
+    VkImage fg_motion_handle{};
+    VkImageView fg_motion_view_handle{};
+    if (ngx_frame_gen_inputs) {
+        EnsureFrameGenSnapshots(in.render_size, in.depth.format, in.motion_vectors.format);
+        fg_depth_handle = *fg_depth_image;
+        fg_depth_view_handle = *fg_depth_view;
+        fg_motion_handle = *fg_motion_image;
+        fg_motion_view_handle = *fg_motion_view;
+        const VkImageAspectFlags depth_aspect =
+            vkuFormatHasDepth(in.depth.format) ? VK_IMAGE_ASPECT_DEPTH_BIT
+                                               : VK_IMAGE_ASPECT_COLOR_BIT;
+        // Store on the recording thread so FrameGen::Process sees this frame's snapshot
+        // deterministically; GPU execution order is guaranteed by the shared scheduler queue.
+        Streamline::StoreNgxFrameGenInputs({
+            .depth = {fg_depth_view_handle, fg_depth_handle, {depth_aspect, 0, 1, 0, 1},
+                      in.depth.format, in.render_size.width, in.render_size.height, 0, false},
+            .motion = {fg_motion_view_handle, fg_motion_handle,
+                       {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, in.motion_vectors.format,
+                       in.render_size.width, in.render_size.height, 0, false},
+            .render_extent = in.render_size,
+            .camera = ToNgxCamera(constants, in.render_size),
+        });
+    }
+#endif
 
     scheduler.RequestOutsideRenderPassOperationContext();
     scheduler.Record([this, in, options, options_changed, requested = settings.quality,
                       preset_setting = settings.preset, index, constants, set_constants,
-                      frame_gen, frame_gen_inputs, output_image_handle = *output_image,
+                      frame_gen, frame_gen_inputs,
+#ifndef _WIN32
+                      ngx_frame_gen_inputs, fg_depth_handle, fg_depth_view_handle,
+                      fg_motion_handle, fg_motion_view_handle,
+#endif
+                      output_image_handle = *output_image,
                       output_view_handle = *output_view](vk::CommandBuffer cmdbuf) {
         const Streamline::Api& api = Streamline::GetApi();
         const sl::ViewportHandle viewport{0u};
@@ -745,6 +886,111 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
                 return true;
             },
             [&] {
+#ifndef _WIN32
+                if (ngx_frame_gen_inputs && fg_depth_handle && fg_motion_handle) {
+                    const VkImageAspectFlags depth_aspect =
+                        vkuFormatHasDepth(in.depth.format) ? VK_IMAGE_ASPECT_DEPTH_BIT
+                                                           : VK_IMAGE_ASPECT_COLOR_BIT;
+                    const std::array copy_before{
+                        Barrier(in.depth, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
+                        Barrier(in.motion_vectors, VK_ACCESS_SHADER_READ_BIT,
+                                VK_ACCESS_TRANSFER_READ_BIT,
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
+                        VkImageMemoryBarrier{
+                            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                            .pNext = nullptr,
+                            .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = fg_depth_handle,
+                            .subresourceRange = {in.depth.barrier_aspect, 0, 1, 0, 1},
+                        },
+                        VkImageMemoryBarrier{
+                            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                            .pNext = nullptr,
+                            .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = fg_motion_handle,
+                            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                        },
+                    };
+                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                           VK_PIPELINE_STAGE_TRANSFER_BIT, 0, {}, {}, copy_before);
+                    const VkImageCopy depth_copy{
+                        .srcSubresource = {depth_aspect, in.depth.range.baseMipLevel,
+                                           in.depth.range.baseArrayLayer, 1},
+                        .srcOffset = {},
+                        .dstSubresource = {depth_aspect, 0, 0, 1},
+                        .dstOffset = {},
+                        .extent = {in.render_size.width, in.render_size.height, 1},
+                    };
+                    const VkImageCopy motion_copy{
+                        .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT,
+                                           in.motion_vectors.range.baseMipLevel,
+                                           in.motion_vectors.range.baseArrayLayer, 1},
+                        .srcOffset = {},
+                        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                        .dstOffset = {},
+                        .extent = {in.render_size.width, in.render_size.height, 1},
+                    };
+                    cmdbuf.CopyImage(in.depth.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                     fg_depth_handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                     depth_copy);
+                    cmdbuf.CopyImage(in.motion_vectors.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                     fg_motion_handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                     motion_copy);
+                    const std::array copy_after{
+                        Barrier(in.color, VK_ACCESS_SHADER_READ_BIT,
+                                VK_ACCESS_SHADER_READ_BIT | WRITES,
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL),
+                        Barrier(in.depth, VK_ACCESS_TRANSFER_READ_BIT,
+                                VK_ACCESS_SHADER_READ_BIT | WRITES,
+                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL),
+                        Barrier(in.motion_vectors, VK_ACCESS_TRANSFER_READ_BIT,
+                                VK_ACCESS_SHADER_READ_BIT | WRITES,
+                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL),
+                        VkImageMemoryBarrier{
+                            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                            .pNext = nullptr,
+                            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                            .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = fg_depth_handle,
+                            .subresourceRange = {in.depth.barrier_aspect, 0, 1, 0, 1},
+                        },
+                        VkImageMemoryBarrier{
+                            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                            .pNext = nullptr,
+                            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                            .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = fg_motion_handle,
+                            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                        },
+                    };
+                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                               VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                           VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, output_written,
+                                           {}, copy_after);
+                    return;
+                }
+#endif
                 cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, output_written, {},
                                        to_general);

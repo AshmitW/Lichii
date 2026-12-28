@@ -18,7 +18,8 @@ namespace Vulkan::Ngx {
 inline constexpr const char* LIBRARY = "libnvidia-ngx.so.1";
 inline constexpr u32 SDK_VERSION = 0x15;
 inline constexpr s32 CUSTOM_ENGINE = 0;
-inline constexpr u32 SUPER_SAMPLING = 1; ///< The feature that is DLSS super resolution
+inline constexpr u32 SUPER_SAMPLING = 1;   ///< The feature that is DLSS super resolution
+inline constexpr u32 FRAME_GENERATION = 11; ///< The feature that is DLSS frame generation
 
 using Result = u32;
 

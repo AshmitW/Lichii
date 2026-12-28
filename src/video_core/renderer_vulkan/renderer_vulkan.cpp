@@ -397,6 +397,19 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
 
     // A resize must not change the transfer extent partway through a group of presents.
     const auto layout = render_window.GetFramebufferLayout();
+#ifdef EGLANTINE_STREAMLINE
+    const Common::Rectangle<u32>& guest_screen = layout.screen;
+    frame->guest_rect = VkRect2D{
+        .offset = {static_cast<s32>(guest_screen.left), static_cast<s32>(guest_screen.top)},
+        .extent = {guest_screen.GetWidth(), guest_screen.GetHeight()},
+    };
+#endif
+    const u64 low_latency_id =
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+        swapchain.LowLatencyBeginFrame(Streamline::FrameGenNgxActive());
+#else
+        0;
+#endif
     scheduler.RequestOutsideRenderPassOperationContext();
     blit_swapchain.DrawToFrame(device, rasterizer, frame, framebuffers, layout,
                                present_manager.SwapchainImageCount(), output_format.format, output);
@@ -413,11 +426,15 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
                                    static_cast<f32>(generated_frames + 1)));
     const u32 game_frame_presents = static_cast<u32>(generated_frames) + 1;
     frame->game_frame_presents = game_frame_presents;
+    frame->low_latency_present_id = low_latency_id;
     for (size_t generation = 0; generation < generated_frames; ++generation) {
         Frame* generated = present_manager.GetRenderFrame();
         generated->color_space = output.color_space;
         generated->present_spacing = spacing;
         generated->game_frame_presents = game_frame_presents;
+        if (low_latency_id >= generated_frames) {
+            generated->low_latency_present_id = low_latency_id - generated_frames + generation;
+        }
         blit_swapchain.PrepareFrame(device, generated, layout);
         frame_gen.GenerateInto(device, generated, generation);
         scheduler.Flush(*generated->render_ready);
@@ -429,6 +446,9 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         scheduler.MarkFrameEnd(++trace_frame, mark);
     }
     scheduler.Flush(*frame->render_ready);
+    if (low_latency_id != 0) {
+        swapchain.LowLatencyEndRenderSubmit(low_latency_id);
+    }
 #ifdef EGLANTINE_STREAMLINE
     {
         const Streamline::FrameGenFrame ended = Streamline::FrameGenEndFrame();

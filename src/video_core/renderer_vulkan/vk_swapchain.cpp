@@ -225,6 +225,7 @@ Swapchain::Swapchain(
     : surface(surface_)
     , device{device_}
     , scheduler{scheduler_}
+    , low_latency{device_}
 {
     if (!Create(surface, width_, height_, requested.format, requested.colorSpace)) {
         LOG_ERROR(Render_Vulkan, "Initial swapchain creation failed: surface has zero extent");
@@ -276,6 +277,10 @@ bool Swapchain::Create(
         const auto use_lock = LockForUse();
         Destroy();
         CreateSwapchain(capabilities);
+        low_latency_last_present_id = 0;
+        if (low_latency_enabled) {
+            low_latency.ConfigureSwapchain(*swapchain, true);
+        }
     }
     CreateSemaphores();
     is_suboptimal = false;
@@ -365,24 +370,35 @@ bool Swapchain::AcquireNextImage(bool may_flush, u32 game_frame_presents) {
     return false;
 }
 
-bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id) {
+bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id, u64 low_latency_id,
+                        bool out_of_band) {
     const auto present_queue{device.GetPresentQueue()};
+    u64 effective_ll_id = 0;
+    if (low_latency_enabled && low_latency_id != 0) {
+        effective_ll_id = low_latency_id > low_latency_last_present_id
+                              ? low_latency_id
+                              : low_latency_last_present_id + 1;
+        low_latency_last_present_id = effective_ll_id;
+    }
+    const u64 chained_id = (present_ids && present_id != 0) ? present_id : effective_ll_id;
     const VkPresentIdKHR present_id_info{
         .sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR,
         .pNext = nullptr,
         .swapchainCount = 1,
-        .pPresentIds = &present_id,
+        .pPresentIds = &chained_id,
     };
     const VkPresentId2KHR present_id2_info{
         .sType = VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR,
         .pNext = nullptr,
         .swapchainCount = 1,
-        .pPresentIds = &present_id,
+        .pPresentIds = &chained_id,
     };
     const void* id_info = nullptr;
     if (present_ids && present_id != 0) {
         id_info = present_ids2 ? static_cast<const void*>(&present_id2_info)
                                : static_cast<const void*>(&present_id_info);
+    } else if (effective_ll_id != 0 && device.IsKhrPresentWaitEnabled()) {
+        id_info = static_cast<const void*>(&present_id_info);
     }
     const VkPresentInfoKHR present_info{
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
@@ -398,9 +414,23 @@ bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id) {
     const Common::Nx2Activity::WorkScope presenting{Common::Nx2Activity::Work::Present};
     const auto use_lock = LockForUse();
     std::scoped_lock lock{scheduler.submit_mutex};
+    if (effective_ll_id != 0) {
+        if (out_of_band) {
+            low_latency.NotifyOutOfBandPresent(*present_queue);
+            low_latency.SetMarker(*swapchain, effective_ll_id,
+                                  LowLatency::MARKER_OUT_OF_BAND_PRESENT_START);
+        } else {
+            low_latency.SetMarker(*swapchain, effective_ll_id, LowLatency::MARKER_PRESENT_START);
+        }
+    }
     bool accepted = false;
     const auto began = std::chrono::steady_clock::now();
     const VkResult result = present_queue.Present(present_info);
+    if (effective_ll_id != 0) {
+        low_latency.SetMarker(*swapchain, effective_ll_id,
+                              out_of_band ? LowLatency::MARKER_OUT_OF_BAND_PRESENT_END
+                                          : LowLatency::MARKER_PRESENT_END);
+    }
     Common::Nx2Activity::NoteDisplayWait(Common::Nx2Activity::DisplayWait::Present, began);
     const PresentResult outcome = ClassifyPresent(result);
     is_outdated |= RecreateAfterPresent(outcome);
@@ -447,6 +477,47 @@ bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id) {
         frame_index = 0;
     }
     return accepted;
+}
+
+u64 Swapchain::LowLatencyBeginFrame(bool active) {
+    if (!low_latency.IsSupported()) {
+        return 0;
+    }
+    VkSwapchainKHR handle{};
+    {
+        const auto use_lock = LockForUse();
+        handle = *swapchain;
+        if (!handle) {
+            return 0;
+        }
+        if (low_latency_enabled != active) {
+            low_latency_enabled = active;
+            low_latency.ConfigureSwapchain(handle, active);
+        }
+        if (!active) {
+            return 0;
+        }
+    }
+    low_latency.Sleep(handle);
+    // Leave 7 slots before each real frame for out-of-band generated presents.
+    const u64 id = (low_latency_frame.fetch_add(1, std::memory_order_relaxed) + 1) * 8ULL;
+    const auto use_lock = LockForUse();
+    if (*swapchain == handle) {
+        low_latency.SetMarker(handle, id, LowLatency::MARKER_SIMULATION_START);
+        low_latency.SetMarker(handle, id, LowLatency::MARKER_SIMULATION_END);
+        low_latency.SetMarker(handle, id, LowLatency::MARKER_RENDERSUBMIT_START);
+    }
+    return id;
+}
+
+void Swapchain::LowLatencyEndRenderSubmit(u64 present_id) {
+    if (!low_latency.IsSupported() || present_id == 0) {
+        return;
+    }
+    const auto use_lock = LockForUse();
+    if (swapchain) {
+        low_latency.SetMarker(*swapchain, present_id, LowLatency::MARKER_RENDERSUBMIT_END);
+    }
 }
 
 void Swapchain::BeginWait(const char* what, u64 index, u64 tick) {

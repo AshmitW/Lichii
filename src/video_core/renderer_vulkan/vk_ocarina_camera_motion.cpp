@@ -641,7 +641,9 @@ vk::ImageView CreateOcarinaView(const Device& device, VkImage image, VkFormat fo
 // DLSS Frame Generation copies the motion vectors when they are tagged.
 VkImageUsageFlags FrameGenCopyUsage() {
 #ifdef EGLANTINE_STREAMLINE
-    return Streamline::FrameGenSession() ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0;
+    return (Streamline::FrameGenSession() || Streamline::FrameGenNgxSession())
+               ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+               : 0;
 #else
     return 0;
 #endif
@@ -1121,7 +1123,8 @@ VideoCommon::OcarinaUpscaleBackend ResolveOcarinaUpscaler(const Device& device) 
     dlss_available = Streamline::IsDlssAvailable();
     // DLSS Frame Generation gets its inputs from DLSS, so without DLSS it would generate nothing
     // after docking.
-    full_size_handheld = full_size_handheld && !Streamline::FrameGenSession();
+    full_size_handheld =
+        full_size_handheld && !Streamline::FrameGenSession() && !Streamline::FrameGenNgxActive();
 #endif
     // Balanced's scene is padded, which only DLSS takes.
     const auto scale = Settings::AppliedOcarinaRenderScale();

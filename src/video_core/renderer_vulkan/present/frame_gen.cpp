@@ -39,7 +39,9 @@ constexpr auto ACTIVITY_LOG_INTERVAL = std::chrono::seconds(10);
     const char* type = active == Settings::FrameGenType::OpticalFlow ? "optical flow"
                        : active == Settings::FrameGenType::FlyHigh   ? "FlyHigh"
                        : active == Settings::FrameGenType::Lsfg4     ? "LSFG 4.0"
-                                                                     : "LSFG";
+                       : active == Settings::FrameGenType::NvidiaDlssG
+                           ? "NVIDIA DLSS-G"
+                           : "LSFG";
     const u32 target_rate = Settings::values.frame_gen_target_rate.GetValue();
     if (target_rate != 0) {
         const u32 maximum =
@@ -55,7 +57,7 @@ constexpr auto ACTIVITY_LOG_INTERVAL = std::chrono::seconds(10);
 /// decided that when the game started.
 [[nodiscard]] VideoCore::DlssgBlock DlssgBlocked() {
 #ifdef HAS_DLSSG
-    if (Streamline::FrameGenSession()) {
+    if (Streamline::FrameGenSession() || Streamline::FrameGenNgxSession()) {
         return VideoCore::DlssgBlock::None;
     }
     return VideoCore::BlockedDlssg({
@@ -294,11 +296,19 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
     const bool unavailable = use_lsfg && !shaders->IsValid();
     const bool use_flyhigh = type == Settings::FrameGenType::FlyHigh;
 
-    const bool nvidia_frame_gen = type == Settings::FrameGenType::NvidiaDlssG;
-    if (!enabled || unavailable || nvidia_frame_gen) {
+    // On Windows, Streamline hooks the swapchain and presents DLSS-G frames itself.
+    // On Linux, NGX DLSS-G runs inside FrameGen below.
+    const bool streamline_frame_gen =
+        type == Settings::FrameGenType::NvidiaDlssG &&
+#ifdef HAS_DLSSG
+        Streamline::FrameGenSession();
+#else
+        false;
+#endif
+    if (!enabled || unavailable || streamline_frame_gen) {
         if (!enabled) {
             SetState(VideoCore::FrameGenState::Pending, format);
-        } else if (nvidia_frame_gen) {
+        } else if (streamline_frame_gen) {
             SetState(VideoCore::FrameGenState::NvidiaFrameGen, format);
         }
         if (HasBackend()) {
@@ -307,6 +317,9 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
         }
         pacer.Reset();
         lsfg4_failed = false;
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+        dlssg_failed = false;
+#endif
         warm_streak = 0;
         if (unavailable) {
             SetState(shaders->IsDeviceSupported() ? VideoCore::FrameGenState::MissingLosslessDll
@@ -322,6 +335,7 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
 
     const f32 flow_scale = ConfiguredFlowScale(peak_guest_extent, extent);
     const bool use_lsfg4 = type == Settings::FrameGenType::Lsfg4;
+    const bool use_ngx_dlssg = type == Settings::FrameGenType::NvidiaDlssG;
     const u32 multiplier =
         use_lsfg4 ? VideoCore::Lsfg4Multiplier(Settings::FrameGenMultiplier(),
                                                Settings::values.frame_gen_target_rate.GetValue())
@@ -329,11 +343,26 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
     const bool changed = built_extent.width != extent.width ||
                          built_extent.height != extent.height || built_format != format ||
                          built_multiplier != multiplier ||
-                         (built_flow_scale != flow_scale && !use_flyhigh);
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+                         (use_ngx_dlssg && built_color_space != frame->color_space) ||
+#endif
+                         (built_flow_scale != flow_scale && !use_flyhigh && !use_ngx_dlssg);
     // Don't retry a failed model on every present. Resizing or toggling it on again can retry.
     if (changed || !use_lsfg4) {
         lsfg4_failed = false;
     }
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+    if (changed || !use_ngx_dlssg) {
+        dlssg_failed = false;
+    }
+    if (use_ngx_dlssg && dlssg && dlssg->Failed()) {
+        dlssg_failed = true;
+    }
+    if (use_ngx_dlssg &&
+        (dlssg_failed || !Streamline::FrameGenSupportsSwapchain(format))) {
+        type = Settings::FrameGenType::OpticalFlow;
+    }
+#endif
 #ifndef HAS_LSFG4
     lsfg4_failed = use_lsfg4;
 #endif
@@ -341,7 +370,8 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
         type = Settings::FrameGenType::OpticalFlow;
     }
     // The external backends transfer whole images and need no storage view on the swapchain.
-    if (!frame->storage_view && !use_flyhigh && type != Settings::FrameGenType::Lsfg4) {
+    if (!frame->storage_view && !use_flyhigh && type != Settings::FrameGenType::Lsfg4 &&
+        type != Settings::FrameGenType::NvidiaDlssG) {
         SetState(VideoCore::FrameGenState::UnsupportedSurface, format);
         warm_streak = 0;
         return;
@@ -352,16 +382,31 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
     if (type == Settings::FrameGenType::Lsfg4) {
         capacity = std::min(capacity, static_cast<size_t>(multiplier - 1));
     }
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+    if (type == Settings::FrameGenType::NvidiaDlssG) {
+        const u32 max_gen = Streamline::FrameGenNgxMaxGenerated();
+        capacity = std::min(capacity, static_cast<size_t>(max_gen));
+    }
+#endif
     const auto plan = pacer.Plan(capacity, blocked);
     const auto available = GenerationsWithoutWaiting(plan.generations, present.FreeFrames());
     const bool backend_changed = built_type != type;
     if (!HasBackend() || backend_changed || changed || FlyHighSettingsChanged()) {
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+        built_color_space = frame->color_space;
+#endif
         Rebuild(device, extent, format, flow_scale, type, multiplier);
         if (type == Settings::FrameGenType::Lsfg4 && lsfg4_failed) {
             // Re-enter through the normal Optical Flow surface check on the next frame.
             SetState(VideoCore::FrameGenState::Pending, format);
             return;
         }
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+        if (type == Settings::FrameGenType::NvidiaDlssG && dlssg_failed) {
+            SetState(VideoCore::FrameGenState::Pending, format);
+            return;
+        }
+#endif
         if (use_flyhigh && !HasFlyHigh()) {
             SetState(VideoCore::FrameGenState::MissingFlyHigh, format);
             return;
@@ -387,14 +432,22 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
     const bool warm = plan.warm && count + 1 >= LSFG_REQUIRED_FRAMES;
     warm_streak = warm ? warm_streak + 1 : 0;
     generated = warm && warm_streak >= LSFG_RECURRENCE_FRAMES && last_generations > 0;
-    generated_frames.fetch_add(GeneratedFrameCount(), std::memory_order_relaxed);
-    LogActivity();
 
     const bool use_optical_flow = type == Settings::FrameGenType::OpticalFlow;
 
     if (use_optical_flow && optical_flow_chain) {
         scheduler.RequestOutsideRenderPassOperationContext();
         optical_flow_chain->Process(device, scheduler, *frame->image, *frame->storage_view, count);
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+    } else if (dlssg) {
+        const size_t wanted = GeneratedFrameCount();
+        const size_t made =
+            dlssg->Process(scheduler, *frame->image, frame->guest_rect, wanted, generated);
+        if (made != wanted) {
+            generated = made > 0;
+            last_generations = made;
+        }
+#endif
 #ifdef HAS_LSFG4
     } else if (lsfg4) {
         lsfg4->Process(scheduler, *frame->image, count, generated);
@@ -420,7 +473,6 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
         if (made != wanted) {
             generated = made > 0;
             last_generations = made;
-            generated_frames.fetch_sub(wanted - made, std::memory_order_relaxed);
         }
 #endif
     } else if (chain) {
@@ -441,6 +493,8 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
             dumped = true;
         }
     }
+    generated_frames.fetch_add(GeneratedFrameCount(), std::memory_order_relaxed);
+    LogActivity();
 }
 
 void FrameGen::SetState(VideoCore::FrameGenState new_state, VkFormat format, bool backend_changed) {
@@ -449,7 +503,8 @@ void FrameGen::SetState(VideoCore::FrameGenState new_state, VkFormat format, boo
     }
     switch (new_state) {
     case VideoCore::FrameGenState::Running:
-        if (Settings::values.frame_gen_type.GetValue() == Settings::FrameGenType::NvidiaDlssG) {
+        if (Settings::values.frame_gen_type.GetValue() == Settings::FrameGenType::NvidiaDlssG &&
+            built_type != Settings::FrameGenType::NvidiaDlssG) {
             LOG_INFO(Render_Vulkan,
                      "Frame generation: NVIDIA DLSS-G unavailable ({}), using {}, presenting {}",
                      DlssgBlockedText(DlssgBlocked()),
@@ -548,6 +603,12 @@ size_t FrameGen::GeneratedFrameCount() const {
 void FrameGen::GenerateInto(const Device& device, Frame* destination, size_t generation) {
     const bool use_optical_flow = built_type == Settings::FrameGenType::OpticalFlow;
 
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+    if (dlssg) {
+        dlssg->Generate(scheduler, *destination->image, generation);
+        return;
+    }
+#endif
 #ifdef HAS_LSFG4
     if (lsfg4) {
         lsfg4->Generate(scheduler, *destination->image, first_output + generation);
@@ -610,6 +671,11 @@ bool FrameGen::HasFlyHigh() const {
 }
 
 bool FrameGen::HasBackend() const {
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+    if (dlssg) {
+        return true;
+    }
+#endif
 #ifdef HAS_LSFG4
     if (lsfg4) {
         return true;
@@ -633,6 +699,9 @@ void FrameGen::ResetBackend() {
 #ifdef HAS_LSFG4
     lsfg4.reset();
 #endif
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+    dlssg.reset();
+#endif
 }
 
 void FrameGen::Rebuild(const Device& device, VkExtent2D extent, VkFormat format, f32 flow_scale,
@@ -646,6 +715,25 @@ void FrameGen::Rebuild(const Device& device, VkExtent2D extent, VkFormat format,
 
     if (built_type == Settings::FrameGenType::OpticalFlow) {
         optical_flow_chain.emplace(device, memory_allocator, extent, format);
+#if defined(HAS_DLSSG) && !defined(_WIN32)
+    } else if (built_type == Settings::FrameGenType::NvidiaDlssG) {
+        try {
+            const bool hdr = built_color_space != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+            const u32 max_outputs = std::min(Streamline::FrameGenNgxMaxGenerated(),
+                                             Settings::MAX_FRAME_GEN_MULTIPLIER - 1);
+            dlssg.emplace(device, memory_allocator, extent, format, hdr, max_outputs);
+        } catch (const vk::Exception& error) {
+            if (error.GetResult() == VK_ERROR_DEVICE_LOST) {
+                device.ReportLoss();
+                throw;
+            }
+            LOG_WARNING(Render_Vulkan, "NVIDIA DLSS-G initialization failed: {}", error.what());
+            dlssg_failed = true;
+        } catch (const std::exception& error) {
+            LOG_WARNING(Render_Vulkan, "NVIDIA DLSS-G initialization failed: {}", error.what());
+            dlssg_failed = true;
+        }
+#endif
 #ifdef HAS_LSFG4
     } else if (built_type == Settings::FrameGenType::Lsfg4) {
         try {

@@ -1868,6 +1868,18 @@ bool Device::GetSuitability(bool requires_swapchain) {
                            VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
     }
 
+#ifdef VK_NV_LOW_LATENCY_2_EXTENSION_NAME
+    // VK_NV_low_latency2 (NVIDIA Reflex): requires VK_KHR_present_id (or present_id2) and
+    // timelineSemaphore.
+    if (wants_present_wait &&
+        (present_id_features.presentId || present_id2_features.presentId2) &&
+        supported_extensions.contains(VK_NV_LOW_LATENCY_2_EXTENSION_NAME)) {
+        loaded_extensions.insert(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
+        nv_low_latency2 = true;
+        LOG_INFO(Render_Vulkan, "{}: enabled", VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
+    }
+#endif
+
     // The features the driver reports are enabled through the same chain at device creation.
     if (loaded_extensions.contains(PORTABILITY_SUBSET_EXTENSION_NAME)) {
         portability_subset_features.sType = PORTABILITY_SUBSET_FEATURES_STYPE;
