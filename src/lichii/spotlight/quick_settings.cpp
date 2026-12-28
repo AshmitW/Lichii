@@ -498,6 +498,24 @@ static void AddFrameGenModeRow(SettingsPage* page, int category, QWidget* graphi
                                               : SettingsPage::tr("Multiplier"));
     auto* detail = page->AddAdvancedRow(category, QStringLiteral("frame_gen_mode"),
                                         SettingsPage::tr("Mode"), {}, control);
+#ifdef _WIN32
+    if (detail != nullptr) {
+        if (auto* type = SettingsPage::Editor(graphics, Settings::values.frame_gen_type);
+            type && type->combobox) {
+            const auto update_detail = [detail, combo = type->combobox] {
+                const bool dlssg = combo->currentData().toUInt() ==
+                                   static_cast<u32>(Settings::FrameGenType::NvidiaDlssG);
+                detail->setText(
+                    dlssg ? SettingsPage::tr(
+                                "DLSS FG uses Multiplier; Target FPS applies to Optical Flow fallback.")
+                          : QString{});
+                detail->setVisible(!detail->text().isEmpty());
+            };
+            update_detail();
+            QObject::connect(type->combobox, &QComboBox::currentIndexChanged, detail, update_detail);
+        }
+    }
+#endif
     if (auto* row = SettingsPage::RowOf(detail)) {
         const auto update_visible = [page, category, row, enabled] {
             page->SetAdvancedWidgetVisible(category, row, enabled->checkbox->isChecked());
