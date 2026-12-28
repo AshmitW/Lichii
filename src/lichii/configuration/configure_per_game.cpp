@@ -968,8 +968,10 @@ void ConfigurePerGame::BuildSettings() {
 #ifdef HAS_LSFG4
           QStringLiteral("lsfg4_model"),
 #endif
+          QStringLiteral("frame_gen_mode"),
           row(">frame_gen_multiplier", tr("Multiplier")),
-          row(">frame_gen_target_rate", tr("Target frame rate")),
+          row(">frame_gen_target_rate", tr("Target frame rate"),
+              tr("Total output FPS (up to 4× game FPS)")),
           row(">frame_gen_flow_scale_auto", tr("Auto flow scale")),
           row(">frame_gen_flow_scale", tr("Flow scale")),
           row(">frame_gen_queue_target", tr("Queue target")),

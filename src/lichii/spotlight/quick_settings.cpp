@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <memory>
 #include <utility>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -461,9 +462,67 @@ void AddQuickSettings(SettingsPage* page, int category, QWidget* graphics, QWidg
               SettingsPage::tr("Reduces CPU work but can cause games to hang."));
 }
 
+static void AddFrameGenModeRow(SettingsPage* page, int category, QWidget* graphics) {
+    auto* enabled = SettingsPage::Editor(graphics, Settings::values.frame_gen);
+    auto* type = SettingsPage::Editor(graphics, Settings::values.frame_gen_type);
+    auto* target_rate = SettingsPage::Editor(graphics, Settings::values.frame_gen_target_rate);
+    if (!enabled || !enabled->checkbox || !target_rate || !target_rate->spinbox) {
+        return;
+    }
+    auto* spin = target_rate->spinbox;
+    auto* segments = new SegmentedControl(
+        {SettingsPage::tr("Multiplier"), SettingsPage::tr("Target FPS")},
+        SegmentedControl::Kind::Accent, 32);
+    auto last_target = std::make_shared<int>(spin->value() > 0 ? spin->value() : 120);
+    const auto sync = [segments, spin, last_target] {
+        const int value = spin->value();
+        if (value > 0) {
+            *last_target = value;
+            segments->SetCurrentIndex(1);
+        } else {
+            segments->SetCurrentIndex(0);
+        }
+    };
+    sync();
+    QObject::connect(spin, &QSpinBox::valueChanged, segments, [sync](int) { sync(); });
+    QObject::connect(segments, &SegmentedControl::CurrentChanged, spin,
+                     [spin, last_target](int index) {
+                         if (index == 0 && spin->value() != 0) {
+                             spin->setValue(0);
+                         } else if (index == 1 && spin->value() == 0) {
+                             spin->setValue(*last_target);
+                         }
+                     });
+    const u32 global_target = Settings::values.frame_gen_target_rate.GetValue(true);
+    QWidget* control = Bind(target_rate, spin, segments,
+                            global_target > 0 ? SettingsPage::tr("Target FPS")
+                                              : SettingsPage::tr("Multiplier"));
+    auto* detail = page->AddAdvancedRow(category, QStringLiteral("frame_gen_mode"),
+                                        SettingsPage::tr("Mode"), {}, control);
+    if (auto* row = SettingsPage::RowOf(detail)) {
+        const auto update_visible = [row, enabled, type] {
+            bool visible = enabled->checkbox->isChecked();
+#ifdef _WIN32
+            if (type && type->combobox &&
+                type->combobox->currentData().toUInt() ==
+                    static_cast<u32>(Settings::FrameGenType::NvidiaDlssG)) {
+                visible = false;
+            }
+#endif
+            row->setVisible(visible);
+        };
+        update_visible();
+        QObject::connect(enabled->checkbox, &QCheckBox::toggled, row, update_visible);
+        if (type && type->combobox) {
+            QObject::connect(type->combobox, &QComboBox::currentIndexChanged, row, update_visible);
+        }
+    }
+}
+
 void AddPictureAndFpsRows(SettingsPage* page, int category, QWidget* graphics,
                           bool resolution_locked) {
     AddDisplayRows(page, category, graphics, resolution_locked, nullptr);
+    AddFrameGenModeRow(page, category, graphics);
 }
 
 } // namespace Spotlight

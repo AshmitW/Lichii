@@ -16,6 +16,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QSlider>
+#include <QSpinBox>
 #include <QStringLiteral>
 #include <QtCore/qobjectdefs.h>
 #include <qabstractbutton.h>
@@ -222,6 +223,7 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder, bool 
     std::vector<QWidget*> hold_api;
     QCheckBox* frame_gen_checkbox = nullptr;
     QComboBox* frame_gen_type_combobox = nullptr;
+    QSpinBox* frame_gen_target_rate_spinbox = nullptr;
     QCheckBox* nvidia_dlss_checkbox = nullptr;
 #ifdef EGLANTINE_STREAMLINE
     NvidiaDlssPanel* nvidia_dlss_panel = nullptr;
@@ -420,6 +422,9 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder, bool 
         } else if (setting->Id() == Settings::values.frame_gen.Id()) {
             frame_gen_checkbox = widget->checkbox;
             hold_graphics.emplace(setting->Id(), widget);
+        } else if (setting->Id() == Settings::values.frame_gen_target_rate.Id()) {
+            frame_gen_target_rate_spinbox = widget->spinbox;
+            hold_graphics.emplace(setting->Id(), widget);
         } else if (setting->Id() == Settings::values.frame_gen_type.Id()) {
             frame_gen_type_combobox = widget->combobox;
 #ifdef HAS_FLYHIGH
@@ -459,13 +464,22 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder, bool 
         const auto update_visible = [=] {
             const bool on = frame_gen_checkbox->isChecked();
             const bool flyhigh = chosen(Settings::FrameGenType::FlyHigh);
+            const bool dlssg = chosen(Settings::FrameGenType::NvidiaDlssG);
+#ifdef _WIN32
+            const bool win_dlssg = dlssg;
+#else
+            const bool win_dlssg = false;
+#endif
+            const bool target_rate_active =
+                !win_dlssg && frame_gen_target_rate_spinbox != nullptr &&
+                frame_gen_target_rate_spinbox->value() > 0;
             const std::array<std::pair<u32, bool>, 9> shown{{
                 {Settings::values.frame_gen_type.Id(), on},
-                {Settings::values.frame_gen_multiplier.Id(), on},
-                {Settings::values.frame_gen_target_rate.Id(), on},
-                {Settings::values.frame_gen_flow_scale_auto.Id(), on && !flyhigh},
-                {Settings::values.frame_gen_flow_scale.Id(), on && !flyhigh},
-                {Settings::values.frame_gen_queue_target.Id(), on},
+                {Settings::values.frame_gen_multiplier.Id(), on && !target_rate_active},
+                {Settings::values.frame_gen_target_rate.Id(), on && target_rate_active},
+                {Settings::values.frame_gen_flow_scale_auto.Id(), on && !flyhigh && !dlssg},
+                {Settings::values.frame_gen_flow_scale.Id(), on && !flyhigh && !dlssg},
+                {Settings::values.frame_gen_queue_target.Id(), on && !win_dlssg},
                 {Settings::values.frame_gen_flyhigh_protect_hud.Id(), on && flyhigh},
                 {Settings::values.frame_gen_flyhigh_precise_motion.Id(), on && flyhigh},
                 {Settings::values.frame_gen_flyhigh_gpu_priority.Id(), on && flyhigh},
@@ -480,6 +494,10 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder, bool 
         connect(frame_gen_checkbox, &QCheckBox::toggled, this, update_visible);
         if (frame_gen_type_combobox != nullptr) {
             connect(frame_gen_type_combobox, &QComboBox::currentIndexChanged, this, update_visible);
+        }
+        if (frame_gen_target_rate_spinbox != nullptr) {
+            connect(frame_gen_target_rate_spinbox, qOverload<int>(&QSpinBox::valueChanged), this,
+                    update_visible);
         }
     }
 #ifdef HAS_LSFG4

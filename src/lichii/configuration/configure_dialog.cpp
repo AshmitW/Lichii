@@ -850,10 +850,10 @@ void ConfigureDialog::SetupGraphics(int graphics) {
 #ifdef HAS_LSFG4
                  QStringLiteral("lsfg4_model"),
 #endif
+                 QStringLiteral("frame_gen_mode"),
                  QStringLiteral("frame_gen_multiplier|%1").arg(tr("Multiplier")),
                  QStringLiteral("frame_gen_target_rate|%1|%2")
-                     .arg(tr("Target frame rate"),
-                          tr("Frame generation only. 0 uses the multiplier.")),
+                     .arg(tr("Target frame rate"), tr("Total output FPS (up to 4× game FPS)")),
                  QStringLiteral("frame_gen_flow_scale_auto|%1|%2")
                      .arg(tr("Flow scale"), tr("With Auto off, set the scale manually")),
                  QStringLiteral(">frame_gen_flow_scale"),
