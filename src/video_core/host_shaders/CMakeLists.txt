@@ -76,6 +76,7 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/temporal_sharpen.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/temporal_upscale.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_blit_depth_stencil.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_draw_texture_alpha.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_block_linear_swizzle_2d.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_depth_stencil_interleave.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_depth_stencil_pack.comp
@@ -95,6 +96,7 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_present_scaleforce_fp16.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_present_scaleforce_fp32.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_quad_indexed.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_restart_index.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_turbo_mode.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_uint8.comp
 
@@ -251,6 +253,12 @@ set(SHADER_TYPE_VARIANTS
     "convert_non_msaa_to_msaa.frag|sint|isampler2D|ivec4"
     "convert_non_msaa_to_msaa.frag|uint|usampler2D|uvec4"
 )
+if (LICHII_ENABLE_VTX_HLE)
+    list(APPEND SHADER_TYPE_VARIANTS
+        "nvn_clear.frag|sint|none|ivec4"
+        "nvn_clear.frag|uint|none|uvec4"
+    )
+endif()
 
 foreach(VARIANT IN ITEMS ${SHADER_TYPE_VARIANTS})
     string(REPLACE "|" ";" VARIANT_PARTS ${VARIANT})

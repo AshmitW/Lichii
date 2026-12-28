@@ -103,6 +103,7 @@ add_executable(tests
     core/nx2_closed_session_mappings.cpp
     core/nx2_copyright_picture.cpp
     core/nx2_queued_release_teardown.cpp
+    core/switch2_metadata.h
     core/nx2_fence_action.cpp
     core/nx2_frame_interval.cpp
     core/ldn_lan_protocol.cpp
@@ -196,6 +197,7 @@ add_executable(tests
     video_core/storage_buffer_control_flow.cpp
     video_core/cfg_program_bound.cpp
     video_core/conditional_barrier.cpp
+    video_core/merge_leftover.cpp
     video_core/warp_shared_order.cpp
     video_core/shared_memory_bounds.cpp
     video_core/far_plane_position.cpp
@@ -486,6 +488,7 @@ add_executable(tests
     core/bsd_sockopt_ipc.cpp
     core/bsd_ipv6_ipc.cpp
     core/bsd_airplane_loopback_ipc.cpp
+    core/block_game_network.cpp
     core/bsd_nosf_nomem_ipc.cpp
     core/bsd_sockets_stop.cpp
     core/ipv6_sockets.cpp
@@ -903,6 +906,7 @@ add_executable(shader_translation_tests
     video_core/tcs_builtin_outputs.cpp
     ../video_core/shader_jobs.cpp
     video_core/texture_handle_program_depth.cpp
+    video_core/texture_handle_program_stack.cpp
     video_core/storage_atomic_exchange64.cpp
     video_core/tess_indexed_attribute_load.cpp
     video_core/indexed_stores_direct_outputs.cpp
@@ -910,6 +914,7 @@ add_executable(shader_translation_tests
     ../video_core/shader_stage_translation.cpp
     ../video_core/stage_cache.cpp)
 target_sources(shader_translation_tests PRIVATE video_core/unreachable_software_hmma.cpp)
+target_sources(shader_translation_tests PRIVATE video_core/unreached_code.cpp)
 target_link_libraries(shader_translation_tests PRIVATE common shader_recompiler
     Catch2::Catch2WithMain Threads::Threads)
 target_sources(shader_translation_tests PRIVATE video_core/storage_image_sampled_type.cpp)
