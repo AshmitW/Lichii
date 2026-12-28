@@ -258,8 +258,9 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, ocarina_fsr, tr("Use AMD FSR 3.1 upscaling in Ocarina of Time"),
            tr("Replaces Ocarina of Time's native upscaler using scene depth and camera motion. "
               "Works on any supported Vulkan GPU. NVIDIA DLSS takes precedence when enabled and "
-              "available, unless the game starts in handheld with Max Resolution. RCAS Sharpness "
-              "controls sharpening. Takes effect when a game starts."));
+              "available, unless the game starts in handheld with Max Resolution and without NVIDIA "
+              "DLSS Frame Generation. RCAS Sharpness controls sharpening. Takes effect when a game "
+              "starts."));
 #if defined(__linux__) && !defined(__ANDROID__)
     INSERT(Settings, amd_fsr4, tr("Use FSR 4 (fsr4-vk community Vulkan port) in place of FSR 3.1"),
            tr("Uses fsr4-vk, a community Vulkan port of AMD's ML-based FSR 4.1.1 that Lichii's "
