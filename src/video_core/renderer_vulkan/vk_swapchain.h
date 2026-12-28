@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <span>
 #include <stop_token>
 #include <string_view>
@@ -337,6 +338,9 @@ private:
     bool low_latency_enabled{};
     std::atomic<u64> low_latency_frame{};
     u64 low_latency_last_present_id{};
+    /// Shared-locked across vkLatencySleepNV; exclusively locked before destroying the swapchain.
+    /// Always acquired before use_mutex.
+    std::shared_mutex latency_swapchain_mutex;
 
     /// Held for each use of the swapchain handle that Vulkan wants synchronized: acquires,
     /// presents, present waits and its destruction.

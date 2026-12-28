@@ -438,7 +438,10 @@ DlssFiles FindDlssFiles() {
     if (const char* const folder = std::getenv("EDEN_STREAMLINE_DIR"); folder && *folder) {
         folders.insert(folders.begin(), folder);
     }
+    std::optional<DlssFiles> fg_only_fallback;
     for (const std::filesystem::path& folder : folders) {
+        DlssFiles candidate;
+        candidate.folder = folder;
         std::error_code ec;
         // Stepped by hand: a range-for's step throws when the folder can't be read further.
         for (std::filesystem::directory_iterator it{folder, ec}, end; !ec && it != end;
@@ -459,17 +462,24 @@ DlssFiles FindDlssFiles() {
                 const std::string version = name.substr(prefix.size());
                 if (version.find_first_not_of("0123456789.") == std::string::npos &&
                     version > out_version) {
-                    files.folder = folder;
                     out_path = entry.path();
                     out_version = version;
                 }
             };
-            match_version(MODEL_PREFIX, files.model, files.model_version);
-            match_version(FG_MODEL_PREFIX, files.frame_gen_model, files.frame_gen_model_version);
+            match_version(MODEL_PREFIX, candidate.model, candidate.model_version);
+            match_version(FG_MODEL_PREFIX, candidate.frame_gen_model,
+                          candidate.frame_gen_model_version);
         }
-        if (!files.model.empty() || !files.frame_gen_model.empty()) {
+        if (!candidate.model.empty()) {
+            files = std::move(candidate);
             break;
         }
+        if (!candidate.frame_gen_model.empty() && !fg_only_fallback) {
+            fg_only_fallback = std::move(candidate);
+        }
+    }
+    if (files.model.empty() && fg_only_fallback) {
+        files = std::move(*fg_only_fallback);
     }
     if (files.frame_gen_model.empty()) {
         files.frame_gen_missing.emplace_back("libnvidia-ngx-dlssg.so");

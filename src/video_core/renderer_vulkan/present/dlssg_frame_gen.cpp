@@ -127,14 +127,18 @@ size_t DlssgFrameGen::Process(Scheduler& scheduler, VkImage source, VkRect2D gue
         needs_reset = true;
         return 0;
     }
-    const bool recreate = !feature || feature_render_extent.width != inputs->render_extent.width ||
-                          feature_render_extent.height != inputs->render_extent.height;
-    if (recreate && feature) {
+    const bool recreate = !has_feature ||
+                          expected_render_extent.width != inputs->render_extent.width ||
+                          expected_render_extent.height != inputs->render_extent.height;
+    if (recreate && has_feature) {
         scheduler.Finish();
         Streamline::ReleaseNgxFrameGenFeature(feature);
         feature = nullptr;
+        has_feature = false;
     }
     const bool reset_this_frame = needs_reset || recreate || inputs->camera.reset;
+    expected_render_extent = inputs->render_extent;
+    has_feature = true;
     const u64 current_frame_id = ++frame_id;
     const VkRect2D rect = guest_rect.extent.width != 0 && guest_rect.extent.height != 0
                               ? guest_rect
@@ -153,15 +157,7 @@ size_t DlssgFrameGen::Process(Scheduler& scheduler, VkImage source, VkRect2D gue
     scheduler.Record([this, source, rect, count, reset_this_frame, current_frame_id,
                       inputs = *inputs, out_images = std::move(out_images),
                       out_views = std::move(out_views)](vk::CommandBuffer cmd) {
-        if (!feature) {
-            feature = Streamline::CreateNgxFrameGenFeature(*cmd, extent, format,
-                                                           inputs.render_extent);
-            if (!feature) {
-                failed.store(true, std::memory_order_relaxed);
-                return;
-            }
-            feature_render_extent = inputs.render_extent;
-        }
+        produced = false;
         const std::array copy_before{
             Transition(source, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
                        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
@@ -191,6 +187,15 @@ size_t DlssgFrameGen::Process(Scheduler& scheduler, VkImage source, VkRect2D gue
         cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                             0, {}, {}, eval_before);
+
+        if (!feature) {
+            feature = Streamline::CreateNgxFrameGenFeature(*cmd, extent, format,
+                                                           inputs.render_extent);
+            if (!feature) {
+                failed.store(true, std::memory_order_relaxed);
+                return;
+            }
+        }
 
         const Ngx::ImageResource backbuffer_res{
             .view = *backbuffer_view,
@@ -244,6 +249,7 @@ size_t DlssgFrameGen::Process(Scheduler& scheduler, VkImage source, VkRect2D gue
                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, between);
             }
         }
+        produced = true;
     });
     scheduler.InvalidateState();
     needs_reset = false;
@@ -253,19 +259,25 @@ size_t DlssgFrameGen::Process(Scheduler& scheduler, VkImage source, VkRect2D gue
 void DlssgFrameGen::Generate(Scheduler& scheduler, VkImage destination, size_t generation) {
     const VkImage output = *outputs.at(generation);
     scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([output, destination, size = extent](vk::CommandBuffer cmd) {
+    scheduler.Record([this, output, destination, size = extent](vk::CommandBuffer cmd) {
+        // Fall back to the real frame snapshot if NGX creation or evaluation failed for this frame.
+        const VkImage src_image = produced ? output : *backbuffer;
+        const VkImageLayout src_layout =
+            produced ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         const std::array before{
-            Transition(output, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-                       VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
+            Transition(src_image, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
+                       VK_ACCESS_TRANSFER_READ_BIT, src_layout,
+                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
             Transition(destination, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL),
         };
         cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
                             {}, {}, before);
-        CopyImage(cmd, output, destination, size);
+        CopyImage(cmd, src_image, destination, size);
         const std::array after{
-            Transition(output, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL),
+            Transition(src_image, VK_ACCESS_TRANSFER_READ_BIT,
+                       produced ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_SHADER_READ_BIT,
+                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, src_layout),
             Transition(destination, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL),
         };

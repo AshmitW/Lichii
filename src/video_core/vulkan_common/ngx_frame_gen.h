@@ -25,7 +25,7 @@ struct NgxFrameGenCamera {
     std::array<f32, 16> clip_to_prev_clip{};
     std::array<f32, 16> prev_clip_to_clip{};
     std::array<f32, 2> jitter{};
-    std::array<f32, 2> mvec_scale{1.0f, 1.0f}; ///< In motion-vector image pixels
+    std::array<f32, 2> mvec_scale{1.0f, 1.0f}; ///< Normalization scale into [-1, 1] (matches sl::Constants::mvecScale)
     std::array<f32, 2> pinhole_offset{};
     std::array<f32, 3> pos{};
     std::array<f32, 3> up{0.0f, 1.0f, 0.0f};

@@ -236,6 +236,9 @@ Swapchain::Swapchain(
 
 Swapchain::~Swapchain() {
     Common::DisplayHdrMonitor::Instance().SetPresentingHdr(false);
+    std::unique_lock latency_lock{latency_swapchain_mutex};
+    const auto use_lock = LockForUse();
+    Destroy();
 }
 
 bool Swapchain::Create(
@@ -273,7 +276,8 @@ bool Swapchain::Create(
         vk::Check(result);
     }
     {
-        // The present wait thread may be waiting on the old swapchain (WaitForPresent).
+        // Wait for any in-flight vkLatencySleepNV and WaitForPresent on the old swapchain.
+        std::unique_lock latency_lock{latency_swapchain_mutex};
         const auto use_lock = LockForUse();
         Destroy();
         CreateSwapchain(capabilities);
@@ -373,8 +377,15 @@ bool Swapchain::AcquireNextImage(bool may_flush, u32 game_frame_presents) {
 bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id, u64 low_latency_id,
                         bool out_of_band) {
     const auto present_queue{device.GetPresentQueue()};
+    const WaitScope waiting{*this, "vkQueuePresentKHR", image_index, scheduler.CurrentTick()};
+    const Common::Nx2Activity::WorkScope presenting{Common::Nx2Activity::Work::Present};
+    const auto use_lock = LockForUse();
     u64 effective_ll_id = 0;
-    if (low_latency_enabled && low_latency_id != 0) {
+    const bool dedicated_present_queue = *present_queue != *device.GetGraphicsQueue();
+    // vkQueueNotifyOutOfBandNV excludes all submissions on that queue from latency evaluation;
+    // only mark out-of-band presents when the present queue is separate from the graphics queue.
+    const bool track_out_of_band = out_of_band && dedicated_present_queue;
+    if (low_latency_enabled && low_latency_id != 0 && (!out_of_band || track_out_of_band)) {
         effective_ll_id = low_latency_id > low_latency_last_present_id
                               ? low_latency_id
                               : low_latency_last_present_id + 1;
@@ -410,12 +421,9 @@ bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id, u64 low_la
         .pImageIndices = &image_index,
         .pResults = nullptr,
     };
-    const WaitScope waiting{*this, "vkQueuePresentKHR", image_index, scheduler.CurrentTick()};
-    const Common::Nx2Activity::WorkScope presenting{Common::Nx2Activity::Work::Present};
-    const auto use_lock = LockForUse();
     std::scoped_lock lock{scheduler.submit_mutex};
     if (effective_ll_id != 0) {
-        if (out_of_band) {
+        if (track_out_of_band) {
             low_latency.NotifyOutOfBandPresent(*present_queue);
             low_latency.SetMarker(*swapchain, effective_ll_id,
                                   LowLatency::MARKER_OUT_OF_BAND_PRESENT_START);
@@ -428,8 +436,8 @@ bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id, u64 low_la
     const VkResult result = present_queue.Present(present_info);
     if (effective_ll_id != 0) {
         low_latency.SetMarker(*swapchain, effective_ll_id,
-                              out_of_band ? LowLatency::MARKER_OUT_OF_BAND_PRESENT_END
-                                          : LowLatency::MARKER_PRESENT_END);
+                              track_out_of_band ? LowLatency::MARKER_OUT_OF_BAND_PRESENT_END
+                                                : LowLatency::MARKER_PRESENT_END);
     }
     Common::Nx2Activity::NoteDisplayWait(Common::Nx2Activity::DisplayWait::Present, began);
     const PresentResult outcome = ClassifyPresent(result);
@@ -483,6 +491,7 @@ u64 Swapchain::LowLatencyBeginFrame(bool active) {
     if (!low_latency.IsSupported()) {
         return 0;
     }
+    std::shared_lock latency_lock{latency_swapchain_mutex};
     VkSwapchainKHR handle{};
     {
         const auto use_lock = LockForUse();
@@ -689,6 +698,14 @@ void Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities) {
         surface_format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
         format_list.pNext = std::exchange(swapchain_ci.pNext, &format_list);
         swapchain_ci.flags |= VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR;
+    }
+    VkSwapchainLatencyCreateInfoNV latency_ci{
+        .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_LATENCY_CREATE_INFO_NV,
+        .pNext = nullptr,
+        .latencyModeEnable = VK_TRUE,
+    };
+    if (low_latency.IsSupported()) {
+        latency_ci.pNext = std::exchange(swapchain_ci.pNext, &latency_ci);
     }
     if (present_ids2) {
         swapchain_ci.flags |=

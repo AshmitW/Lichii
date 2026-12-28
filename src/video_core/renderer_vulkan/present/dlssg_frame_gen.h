@@ -53,7 +53,9 @@ private:
     std::vector<vk::Image> outputs;
     std::vector<vk::ImageView> output_views;
     Ngx::Feature* feature{};
-    VkExtent2D feature_render_extent{};
+    VkExtent2D expected_render_extent{};
+    bool has_feature{};
+    bool produced{};
     u64 frame_id{};
     bool needs_reset{true};
     std::atomic<bool> failed{};

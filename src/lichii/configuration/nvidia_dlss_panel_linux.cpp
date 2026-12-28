@@ -240,7 +240,7 @@ void NvidiaDlssPanel::Download() {
         names.push_back(QString::fromLatin1(item.filename));
         total_size += item.size;
     }
-    const std::filesystem::path folder = Streamline::UserFolder();
+    const std::filesystem::path folder = existing.folder;
     const auto fail = [this](const std::string& error) {
         LOG_ERROR(Frontend, "NVIDIA DLSS download failed: {}", error);
         GraphicsPanel::ShowResult(

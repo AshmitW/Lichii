@@ -373,7 +373,7 @@ std::array<f32, 16> FromStreamline(const sl::float4x4& m) {
     return out;
 }
 
-Streamline::NgxFrameGenCamera ToNgxCamera(const sl::Constants& c, VkExtent2D render_size) {
+Streamline::NgxFrameGenCamera ToNgxCamera(const sl::Constants& c) {
     return {
         .view_to_clip = FromStreamline(c.cameraViewToClip),
         .clip_to_view = FromStreamline(c.clipToCameraView),
@@ -381,8 +381,7 @@ Streamline::NgxFrameGenCamera ToNgxCamera(const sl::Constants& c, VkExtent2D ren
         .clip_to_prev_clip = FromStreamline(c.clipToPrevClip),
         .prev_clip_to_clip = FromStreamline(c.prevClipToClip),
         .jitter = {c.jitterOffset.x, c.jitterOffset.y},
-        .mvec_scale = {c.mvecScale.x * static_cast<f32>(render_size.width),
-                       c.mvecScale.y * static_cast<f32>(render_size.height)},
+        .mvec_scale = {c.mvecScale.x, c.mvecScale.y},
         .pinhole_offset = {c.cameraPinholeOffset.x, c.cameraPinholeOffset.y},
         .pos = {c.cameraPos.x, c.cameraPos.y, c.cameraPos.z},
         .up = {c.cameraUp.x, c.cameraUp.y, c.cameraUp.z},
@@ -655,7 +654,8 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
     // With frame generation the frame index is the presented frame's, and only the first
     // evaluation of a frame sets its constants.
     const bool frame_gen = Streamline::FrameGenSession();
-    const bool ngx_frame_gen = !frame_gen && Streamline::FrameGenNgxSession();
+    const bool ngx_frame_gen =
+        !frame_gen && Settings::values.frame_gen.GetValue() && Streamline::FrameGenNgxSession();
     bool frame_gen_inputs = false;
     bool ngx_frame_gen_inputs = false;
     if (frame_gen) {
@@ -692,8 +692,10 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
                        {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, in.motion_vectors.format,
                        in.render_size.width, in.render_size.height, 0, false},
             .render_extent = in.render_size,
-            .camera = ToNgxCamera(constants, in.render_size),
+            .camera = ToNgxCamera(constants),
         });
+    } else {
+        void(Streamline::TakeNgxFrameGenInputs());
     }
 #endif
 

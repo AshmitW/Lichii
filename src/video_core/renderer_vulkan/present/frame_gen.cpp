@@ -354,8 +354,7 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
 #if defined(HAS_DLSSG) && !defined(_WIN32)
     if (changed || !use_ngx_dlssg) {
         dlssg_failed = false;
-    }
-    if (use_ngx_dlssg && dlssg && dlssg->Failed()) {
+    } else if (dlssg && dlssg->Failed()) {
         dlssg_failed = true;
     }
     if (use_ngx_dlssg &&
