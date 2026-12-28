@@ -438,7 +438,6 @@ DlssFiles FindDlssFiles() {
     if (const char* const folder = std::getenv("EDEN_STREAMLINE_DIR"); folder && *folder) {
         folders.insert(folders.begin(), folder);
     }
-    std::optional<DlssFiles> fg_only_fallback;
     for (const std::filesystem::path& folder : folders) {
         DlssFiles candidate;
         candidate.folder = folder;
@@ -474,12 +473,9 @@ DlssFiles FindDlssFiles() {
             files = std::move(candidate);
             break;
         }
-        if (!candidate.frame_gen_model.empty() && !fg_only_fallback && NgxPath(candidate.folder)) {
-            fg_only_fallback = std::move(candidate);
+        if (folder == files.folder) {
+            files = std::move(candidate);
         }
-    }
-    if (files.model.empty() && fg_only_fallback) {
-        files = std::move(*fg_only_fallback);
     }
     if (files.frame_gen_model.empty()) {
         files.frame_gen_missing.emplace_back("libnvidia-ngx-dlssg.so");
