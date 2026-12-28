@@ -49,29 +49,29 @@ using Preset = Settings::NvidiaDlssPreset;
 using VideoCore::Tests::VulkanTestDevice;
 using Vulkan::StreamlineDlssUpscaler;
 
-/// Sets EDEN_STREAMLINE_DIR, or clears it, and puts back what the tests inherited.
-class StreamlineDir {
+/// Sets an environment variable, or clears it, and puts back what the tests inherited.
+class Environment {
 public:
-    explicit StreamlineDir(const std::filesystem::path& folder = {}) {
-        if (const char* const inherited = std::getenv(NAME)) {
+    explicit Environment(const char* name_, const std::filesystem::path& value = {}) : name{name_} {
+        if (const char* const inherited = std::getenv(name)) {
             previous = inherited;
         }
-        if (folder.empty()) {
-            unsetenv(NAME);
+        if (value.empty()) {
+            unsetenv(name);
         } else {
-            setenv(NAME, folder.c_str(), 1);
+            setenv(name, value.c_str(), 1);
         }
     }
-    ~StreamlineDir() {
+    ~Environment() {
         if (previous) {
-            setenv(NAME, previous->c_str(), 1);
+            setenv(name, previous->c_str(), 1);
         } else {
-            unsetenv(NAME);
+            unsetenv(name);
         }
     }
 
 private:
-    static constexpr const char* NAME = "EDEN_STREAMLINE_DIR";
+    const char* name;
     std::optional<std::string> previous;
 };
 
@@ -107,7 +107,9 @@ public:
 
 private:
     Tests::FakeNgx* fake{};
-    StreamlineDir no_inherited_folder;
+    Environment no_inherited_folder{"EDEN_STREAMLINE_DIR"};
+    Environment no_inherited_hdr{"EDEN_NX2_DLSS_HDR"};
+    Environment no_inherited_exposure{"EDEN_NX2_DLSS_AUTO_EXPOSURE"};
     Tests::TempDir folder{"lichii-dlss"};
     std::filesystem::path previous_folder = Common::FS::GetEdenPath(EdenPath::StreamlineDir);
 };
@@ -310,7 +312,7 @@ TEST_CASE("NGX looks for DLSS in EDEN_STREAMLINE_DIR first", "[linux_dlss]") {
     const Tests::TempDir other{"lichii-dlss-other"};
     Touch(driver.Folder() / "libnvidia-ngx-dlss.so.310.9.16");
     Touch(other / "libnvidia-ngx-dlss.so.310.5.0");
-    const StreamlineDir variable{other.Path()};
+    const Environment variable{"EDEN_STREAMLINE_DIR", other.Path()};
     REQUIRE(Streamline::Start(nullptr));
     const VulkanTestDevice test;
     CHECK(driver->paths == std::vector{std::filesystem::canonical(other.Path()).wstring()});
@@ -326,7 +328,7 @@ TEST_CASE("DLSS stays off in a folder that NVIDIA's driver can't open", "[linux_
         folder = driver.Folder() / "link";
         std::filesystem::create_directory_symlink(accented.Path(), folder);
     }
-    const StreamlineDir variable{folder};
+    const Environment variable{"EDEN_STREAMLINE_DIR", folder};
     CHECK(Streamline::FindDlssFiles().unusable_folder);
     REQUIRE(Streamline::Start(nullptr));
     const VulkanTestDevice test;
@@ -357,7 +359,7 @@ TEST_CASE("DLSS runs from a link whose own name NVIDIA's driver can't open", "[l
     const Tests::TempDir plain{"lichii-dlss-plain"};
     Touch(plain / "libnvidia-ngx-dlss.so.310.9.16");
     std::filesystem::create_directory_symlink(plain.Path(), driver.Folder() / "tést");
-    const StreamlineDir variable{driver.Folder() / "tést"};
+    const Environment variable{"EDEN_STREAMLINE_DIR", driver.Folder() / "tést"};
     CHECK_FALSE(Streamline::FindDlssFiles().unusable_folder);
     REQUIRE(Streamline::Start(nullptr));
     const VulkanTestDevice test;
