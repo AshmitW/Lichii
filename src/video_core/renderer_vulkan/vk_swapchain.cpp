@@ -281,7 +281,6 @@ bool Swapchain::Create(
         const auto use_lock = LockForUse();
         Destroy();
         CreateSwapchain(capabilities);
-        low_latency_last_present_id = 0;
         low_latency_swapchain_gen = 0;
         last_submitted_present_id = 0;
         if (low_latency_enabled) {
@@ -382,22 +381,18 @@ bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id, u64 low_la
     const WaitScope waiting{*this, "vkQueuePresentKHR", image_index, scheduler.CurrentTick()};
     const Common::Nx2Activity::WorkScope presenting{Common::Nx2Activity::Work::Present};
     const auto use_lock = LockForUse();
-    u64 effective_ll_id = 0;
     const bool dedicated_present_queue = *present_queue != *device.GetGraphicsQueue();
     const bool same_ll_swapchain =
         low_latency_enabled && low_latency_swapchain_gen != 0 &&
         low_latency_swapchain_gen == generation.load(std::memory_order_relaxed);
-    if (same_ll_swapchain && low_latency_id != 0) {
-        effective_ll_id = low_latency_id > low_latency_last_present_id
-                              ? low_latency_id
-                              : low_latency_last_present_id + 1;
-        if (effective_ll_id <= last_submitted_present_id) {
-            effective_ll_id = last_submitted_present_id + 1;
-        }
-        low_latency_last_present_id = effective_ll_id;
-    }
+    const u64 marker_ll_id = (same_ll_swapchain && low_latency_id != 0) ? low_latency_id : 0;
     const bool want_host_id = present_ids && present_id != 0;
-    u64 chained_id = want_host_id ? present_id : effective_ll_id;
+    u64 chained_id = 0;
+    if (want_host_id) {
+        chained_id = present_id;
+    } else if (marker_ll_id != 0 && device.IsKhrPresentWaitEnabled()) {
+        chained_id = std::max(marker_ll_id, last_submitted_present_id + 1);
+    }
     // Vulkan requires nonzero present IDs on a swapchain to be strictly increasing. If switching
     // between host and Reflex ID streams would regress, omit the ID and schedule a swapchain
     // recreation so the next swapchain starts a fresh monotonic stream.
@@ -421,7 +416,7 @@ bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id, u64 low_la
     if (want_host_id && chained_id != 0) {
         id_info = present_ids2 ? static_cast<const void*>(&present_id2_info)
                                : static_cast<const void*>(&present_id_info);
-    } else if (effective_ll_id != 0 && chained_id != 0 && device.IsKhrPresentWaitEnabled()) {
+    } else if (chained_id != 0) {
         id_info = static_cast<const void*>(&present_id_info);
     }
     if (id_info != nullptr) {
@@ -438,22 +433,22 @@ bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id, u64 low_la
         .pResults = nullptr,
     };
     std::scoped_lock lock{scheduler.submit_mutex};
-    if (effective_ll_id != 0) {
+    if (marker_ll_id != 0) {
         if (out_of_band) {
             if (dedicated_present_queue) {
                 low_latency.NotifyOutOfBandPresent(*present_queue);
             }
-            low_latency.SetMarker(*swapchain, effective_ll_id,
+            low_latency.SetMarker(*swapchain, marker_ll_id,
                                   LowLatency::MARKER_OUT_OF_BAND_PRESENT_START);
         } else {
-            low_latency.SetMarker(*swapchain, effective_ll_id, LowLatency::MARKER_PRESENT_START);
+            low_latency.SetMarker(*swapchain, marker_ll_id, LowLatency::MARKER_PRESENT_START);
         }
     }
     bool accepted = false;
     const auto began = std::chrono::steady_clock::now();
     const VkResult result = present_queue.Present(present_info);
-    if (effective_ll_id != 0) {
-        low_latency.SetMarker(*swapchain, effective_ll_id,
+    if (marker_ll_id != 0) {
+        low_latency.SetMarker(*swapchain, marker_ll_id,
                               out_of_band ? LowLatency::MARKER_OUT_OF_BAND_PRESENT_END
                                           : LowLatency::MARKER_PRESENT_END);
     }
@@ -526,8 +521,7 @@ u64 Swapchain::LowLatencyBeginFrame(bool active) {
         }
     }
     low_latency.Sleep(handle);
-    // Leave 7 slots before each real frame for out-of-band generated presents.
-    const u64 id = (low_latency_frame.fetch_add(1, std::memory_order_relaxed) + 1) * 8ULL;
+    const u64 id = low_latency_frame.fetch_add(1, std::memory_order_relaxed) + 1;
     const auto use_lock = LockForUse();
     if (*swapchain == handle) {
         low_latency_swapchain_gen = generation.load(std::memory_order_relaxed);

@@ -102,7 +102,7 @@ DlssgFrameGen::DlssgFrameGen(const Device& device_, MemoryAllocator& allocator, 
         outputs.emplace_back(CreateColorImage(
             allocator, extent, format,
             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                VK_IMAGE_USAGE_SAMPLED_BIT));
+                VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT));
         output_views.emplace_back(CreateColorView(device, *outputs.back(), format));
     }
 }

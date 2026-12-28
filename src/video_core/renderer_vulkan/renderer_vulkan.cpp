@@ -432,9 +432,7 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         generated->color_space = output.color_space;
         generated->present_spacing = spacing;
         generated->game_frame_presents = game_frame_presents;
-        if (low_latency_id >= generated_frames) {
-            generated->low_latency_present_id = low_latency_id - generated_frames + generation;
-        }
+        generated->low_latency_present_id = low_latency_id;
         blit_swapchain.PrepareFrame(device, generated, layout);
         frame_gen.GenerateInto(device, generated, generation);
         scheduler.Flush(*generated->render_ready);
@@ -447,6 +445,7 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     }
     scheduler.Flush(*frame->render_ready);
     if (low_latency_id != 0) {
+        scheduler.WaitWorker();
         swapchain.LowLatencyEndRenderSubmit(low_latency_id);
     }
 #ifdef EGLANTINE_STREAMLINE

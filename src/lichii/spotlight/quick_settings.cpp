@@ -464,7 +464,6 @@ void AddQuickSettings(SettingsPage* page, int category, QWidget* graphics, QWidg
 
 static void AddFrameGenModeRow(SettingsPage* page, int category, QWidget* graphics) {
     auto* enabled = SettingsPage::Editor(graphics, Settings::values.frame_gen);
-    auto* type = SettingsPage::Editor(graphics, Settings::values.frame_gen_type);
     auto* target_rate = SettingsPage::Editor(graphics, Settings::values.frame_gen_target_rate);
     if (!enabled || !enabled->checkbox || !target_rate || !target_rate->spinbox) {
         return;
@@ -500,22 +499,11 @@ static void AddFrameGenModeRow(SettingsPage* page, int category, QWidget* graphi
     auto* detail = page->AddAdvancedRow(category, QStringLiteral("frame_gen_mode"),
                                         SettingsPage::tr("Mode"), {}, control);
     if (auto* row = SettingsPage::RowOf(detail)) {
-        const auto update_visible = [page, category, row, enabled, type] {
-            bool visible = enabled->checkbox->isChecked();
-#ifdef _WIN32
-            if (type && type->combobox &&
-                type->combobox->currentData().toUInt() ==
-                    static_cast<u32>(Settings::FrameGenType::NvidiaDlssG)) {
-                visible = false;
-            }
-#endif
-            page->SetAdvancedWidgetVisible(category, row, visible);
+        const auto update_visible = [page, category, row, enabled] {
+            page->SetAdvancedWidgetVisible(category, row, enabled->checkbox->isChecked());
         };
         update_visible();
         QObject::connect(enabled->checkbox, &QCheckBox::toggled, row, update_visible);
-        if (type && type->combobox) {
-            QObject::connect(type->combobox, &QComboBox::currentIndexChanged, row, update_visible);
-        }
     }
 }
 

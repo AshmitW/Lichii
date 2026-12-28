@@ -705,6 +705,14 @@ void FrameGen::ResetBackend() {
     lsfg4.reset();
 #endif
 #if defined(HAS_DLSSG) && !defined(_WIN32)
+    if (dlssg) {
+        if (const u64 failed_count = dlssg->TakeFailedGenerations(); failed_count > 0) {
+            u64 cur = generated_frames.load(std::memory_order_relaxed);
+            while (!generated_frames.compare_exchange_weak(
+                cur, cur > failed_count ? cur - failed_count : 0, std::memory_order_relaxed)) {
+            }
+        }
+    }
     dlssg.reset();
 #endif
 }

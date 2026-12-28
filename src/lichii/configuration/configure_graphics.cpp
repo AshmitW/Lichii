@@ -471,7 +471,7 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder, bool 
             const bool win_dlssg = false;
 #endif
             const bool target_rate_active =
-                !win_dlssg && frame_gen_target_rate_spinbox != nullptr &&
+                frame_gen_target_rate_spinbox != nullptr &&
                 frame_gen_target_rate_spinbox->value() > 0;
             const std::array<std::pair<u32, bool>, 9> shown{{
                 {Settings::values.frame_gen_type.Id(), on},

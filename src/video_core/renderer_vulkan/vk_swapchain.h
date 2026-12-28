@@ -337,7 +337,6 @@ private:
     LowLatency low_latency;
     bool low_latency_enabled{};
     std::atomic<u64> low_latency_frame{};
-    u64 low_latency_last_present_id{};
     u64 low_latency_swapchain_gen{};
     u64 last_submitted_present_id{};
     /// Shared-locked across vkLatencySleepNV; exclusively locked before destroying the swapchain.

@@ -654,8 +654,7 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
     // With frame generation the frame index is the presented frame's, and only the first
     // evaluation of a frame sets its constants.
     const bool frame_gen = Streamline::FrameGenSession();
-    const bool ngx_frame_gen =
-        !frame_gen && Settings::values.frame_gen.GetValue() && Streamline::FrameGenNgxSession();
+    const bool ngx_frame_gen = !frame_gen && Streamline::FrameGenNgxActive();
     bool frame_gen_inputs = false;
     bool ngx_frame_gen_inputs = false;
     if (frame_gen) {
