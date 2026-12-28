@@ -566,11 +566,11 @@ TEST_CASE("A DLSS feature serves every frame until what it was made for changes"
 }
 
 TEST_CASE("The GPU is done with a DLSS feature before it goes", "[linux_dlss]") {
+    std::optional<bool> done;
     Upscaling dlss;
     REQUIRE(dlss.upscaler.Upscale(dlss.OcarinaFrame()));
     const u64 first_frame = dlss.scheduler.CurrentTick();
-    std::optional<bool> done;
-    dlss.driver->releasing = [&] { done = dlss.scheduler.IsFree(first_frame); };
+    dlss.driver->releasing = [&, first_frame] { done = dlss.scheduler.IsFree(first_frame); };
     auto frame = dlss.OcarinaFrame();
     SECTION("for another preset") {
         Upscaling::Choose(Quality::Automatic, Preset::K);
