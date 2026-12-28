@@ -474,7 +474,7 @@ DlssFiles FindDlssFiles() {
             files = std::move(candidate);
             break;
         }
-        if (!candidate.frame_gen_model.empty() && !fg_only_fallback) {
+        if (!candidate.frame_gen_model.empty() && !fg_only_fallback && NgxPath(candidate.folder)) {
             fg_only_fallback = std::move(candidate);
         }
     }

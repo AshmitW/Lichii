@@ -43,6 +43,12 @@ public:
         return failed.load(std::memory_order_relaxed);
     }
 
+    /// Returns and clears the count of planned frames whose deferred NGX evaluation failed or was
+    /// skipped, so FrameGen can keep its generated-frame counter accurate.
+    [[nodiscard]] u64 TakeFailedGenerations() noexcept {
+        return failed_generations.exchange(0, std::memory_order_relaxed);
+    }
+
 private:
     const Device& device;
     VkExtent2D extent{};
@@ -59,6 +65,7 @@ private:
     u64 frame_id{};
     bool needs_reset{true};
     std::atomic<bool> failed{};
+    std::atomic<u64> failed_generations{};
 };
 
 } // namespace Vulkan

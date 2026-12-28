@@ -500,7 +500,7 @@ static void AddFrameGenModeRow(SettingsPage* page, int category, QWidget* graphi
     auto* detail = page->AddAdvancedRow(category, QStringLiteral("frame_gen_mode"),
                                         SettingsPage::tr("Mode"), {}, control);
     if (auto* row = SettingsPage::RowOf(detail)) {
-        const auto update_visible = [row, enabled, type] {
+        const auto update_visible = [page, category, row, enabled, type] {
             bool visible = enabled->checkbox->isChecked();
 #ifdef _WIN32
             if (type && type->combobox &&
@@ -509,7 +509,7 @@ static void AddFrameGenModeRow(SettingsPage* page, int category, QWidget* graphi
                 visible = false;
             }
 #endif
-            row->setVisible(visible);
+            page->SetAdvancedWidgetVisible(category, row, visible);
         };
         update_visible();
         QObject::connect(enabled->checkbox, &QCheckBox::toggled, row, update_visible);

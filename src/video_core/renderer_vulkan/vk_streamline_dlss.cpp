@@ -674,12 +674,14 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
     VkImageView fg_depth_view_handle{};
     VkImage fg_motion_handle{};
     VkImageView fg_motion_view_handle{};
+    std::shared_ptr<bool> fg_snapshot_ready;
     if (ngx_frame_gen_inputs) {
         EnsureFrameGenSnapshots(in.render_size, in.depth.format, in.motion_vectors.format);
         fg_depth_handle = *fg_depth_image;
         fg_depth_view_handle = *fg_depth_view;
         fg_motion_handle = *fg_motion_image;
         fg_motion_view_handle = *fg_motion_view;
+        fg_snapshot_ready = std::make_shared<bool>(false);
         const VkImageAspectFlags depth_aspect =
             vkuFormatHasDepth(in.depth.format) ? VK_IMAGE_ASPECT_DEPTH_BIT
                                                : VK_IMAGE_ASPECT_COLOR_BIT;
@@ -693,6 +695,7 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
                        in.render_size.width, in.render_size.height, 0, false},
             .render_extent = in.render_size,
             .camera = ToNgxCamera(constants),
+            .snapshot_ready = fg_snapshot_ready,
         });
     } else {
         void(Streamline::TakeNgxFrameGenInputs());
@@ -706,6 +709,7 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
 #ifndef _WIN32
                       ngx_frame_gen_inputs, fg_depth_handle, fg_depth_view_handle,
                       fg_motion_handle, fg_motion_view_handle,
+                      fg_snapshot_ready = std::move(fg_snapshot_ready),
 #endif
                       output_image_handle = *output_image,
                       output_view_handle = *output_view](vk::CommandBuffer cmdbuf) {
@@ -990,6 +994,9 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
                                                VK_PIPELINE_STAGE_TRANSFER_BIT,
                                            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, output_written,
                                            {}, copy_after);
+                    if (fg_snapshot_ready) {
+                        *fg_snapshot_ready = true;
+                    }
                     return;
                 }
 #endif

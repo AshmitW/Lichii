@@ -189,11 +189,17 @@ size_t DlssgFrameGen::Process(Scheduler& scheduler, VkImage source, VkRect2D gue
                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                             0, {}, {}, eval_before);
 
+        if (inputs.snapshot_ready && !*inputs.snapshot_ready) {
+            failed_generations.fetch_add(count, std::memory_order_relaxed);
+            return;
+        }
+
         if (!feature) {
             feature = Streamline::CreateNgxFrameGenFeature(*cmd, extent, format,
                                                            inputs.render_extent);
             if (!feature) {
                 failed.store(true, std::memory_order_relaxed);
+                failed_generations.fetch_add(count, std::memory_order_relaxed);
                 return;
             }
         }
@@ -237,6 +243,7 @@ size_t DlssgFrameGen::Process(Scheduler& scheduler, VkImage source, VkRect2D gue
             };
             if (!Streamline::EvaluateNgxFrameGen(*cmd, feature, eval)) {
                 failed.store(true, std::memory_order_relaxed);
+                failed_generations.fetch_add(count, std::memory_order_relaxed);
                 return;
             }
             if (i + 1 < count) {

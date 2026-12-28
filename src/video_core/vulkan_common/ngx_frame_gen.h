@@ -8,6 +8,7 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <optional>
 
 #include "common/common_types.h"
@@ -47,6 +48,9 @@ struct NgxFrameGenInputs {
     Ngx::ImageResource motion{};
     VkExtent2D render_extent{};
     NgxFrameGenCamera camera{};
+    /// Set to true on the Vulkan worker thread only after the depth/motion snapshot copy is
+    /// recorded; null when inputs were populated outside the upscaler (e.g. unit tests).
+    std::shared_ptr<bool> snapshot_ready;
 };
 
 /// Parameters for one NGX DLSS-G evaluation (producing generated frame `multi_frame_index` of
