@@ -71,6 +71,7 @@ struct State {
     VkDevice device{}; ///< Set while NGX runs on it
     // NGX reads these until it is shut down.
     std::wstring folder;
+    std::wstring data_folder;
     std::array<const wchar_t*, 1> folders{};
     Ngx::FeatureInfo feature_info{};
     Ngx::Parameters* capabilities{}; ///< Also for the queries, which leave their answers in it
@@ -505,6 +506,11 @@ bool AttachDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice devic
     }
     state.folder = std::move(*folder);
     state.folders = {state.folder.c_str()};
+    // NVIDIA asks for write access to the folder for NGX's data. EDEN_STREAMLINE_DIR may be
+    // read-only, so that is the user's folder, if NGX can open it.
+    std::error_code ec;
+    std::filesystem::create_directories(UserFolder(), ec);
+    state.data_folder = NgxPath(UserFolder()).value_or(state.folder);
     state.feature_info = {
         .paths = state.folders.data(),
         .path_count = static_cast<u32>(state.folders.size()),
@@ -513,9 +519,9 @@ bool AttachDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice devic
         .log_only_to_callback = true,
     };
     if (const Ngx::Result result =
-            state.ngx->init(PROJECT_ID, Ngx::CUSTOM_ENGINE, "1.0", state.folder.c_str(), instance,
-                            physical, device, dld.vkGetInstanceProcAddr, dld.vkGetDeviceProcAddr,
-                            Ngx::SDK_VERSION, &state.feature_info);
+            state.ngx->init(PROJECT_ID, Ngx::CUSTOM_ENGINE, "1.0", state.data_folder.c_str(),
+                            instance, physical, device, dld.vkGetInstanceProcAddr,
+                            dld.vkGetDeviceProcAddr, Ngx::SDK_VERSION, &state.feature_info);
         !Ngx::Succeeded(result)) {
         return fail(fmt::format("NGX didn't start ({:#x})", result));
     }

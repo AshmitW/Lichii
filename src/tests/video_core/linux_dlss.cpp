@@ -318,6 +318,22 @@ TEST_CASE("NGX looks for DLSS in EDEN_STREAMLINE_DIR first", "[linux_dlss]") {
     REQUIRE(Streamline::Start(nullptr));
     const VulkanTestDevice test;
     CHECK(driver->paths == std::vector{std::filesystem::canonical(other.Path()).wstring()});
+    // NVIDIA asks for a writable folder for NGX's data, which that one may not be.
+    CHECK(driver->data_path == std::filesystem::canonical(driver.Folder()).wstring());
+}
+
+TEST_CASE("NGX's data goes to the DLSS file's folder when it can't open the user's",
+          "[linux_dlss]") {
+    const FakeDriver driver;
+    const Tests::TempDir plain{"lichii-dlss-plain"};
+    Touch(plain / "libnvidia-ngx-dlss.so.310.9.16");
+    const Tests::TempDir accented{"lichii-dlss-tést"};
+    Common::FS::SetEdenPath(EdenPath::StreamlineDir, accented.Path());
+    const Environment variable{"EDEN_STREAMLINE_DIR", plain.Path()};
+    REQUIRE(Streamline::Start(nullptr));
+    const VulkanTestDevice test;
+    CHECK(Streamline::IsDlssAvailable());
+    CHECK(driver->data_path == std::filesystem::canonical(plain.Path()).wstring());
 }
 
 TEST_CASE("DLSS stays off in a folder that NVIDIA's driver can't open", "[linux_dlss]") {
