@@ -606,6 +606,7 @@ private:
     bool CheckFirmwarePresence();
     void SetFirmwareVersion();
     void SetFPSSuffix();
+    void UpdateSpeedStatus();
     /**
      * Open (or not) the right confirm dialog based on current setting and game exit lock
      * @returns true if the player confirmed or the settings do no require it
@@ -717,6 +718,8 @@ private:
     QAction* firmware_action = nullptr;
     QAction* gpu_accuracy_action = nullptr;
     QAction* renderer_status_action = nullptr;
+    QAction* graphics_path_action = nullptr;
+    std::optional<bool> vtx_hle_active;
     QAction* refresh_action = nullptr;
     QAction* dock_status_action = nullptr;
     QAction* filter_status_action = nullptr;

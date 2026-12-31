@@ -34,6 +34,7 @@ if(LICHII_TESTS)
         add_subdirectory(../tests/qt_sgdb ${CMAKE_BINARY_DIR}/qt_sgdb_tests)
         add_subdirectory(../tests/qt_settings ${CMAKE_BINARY_DIR}/qt_settings_tests)
         add_subdirectory(../tests/qt_settings_transfer ${CMAKE_BINARY_DIR}/qt_settings_transfer_tests)
+        add_subdirectory(../tests/qt_software_keyboard ${CMAKE_BINARY_DIR}/qt_software_keyboard_tests)
         add_subdirectory(../tests/qt_spotlight_surfaces ${CMAKE_BINARY_DIR}/qt_spotlight_surfaces_tests)
         add_subdirectory(../tests/qt_whats_new ${CMAKE_BINARY_DIR}/qt_whats_new_tests)
         add_subdirectory(../tests/qt_window_frame ${CMAKE_BINARY_DIR}/qt_window_frame_tests)
@@ -223,6 +224,7 @@ add_executable(lichii
     hotkeys.cpp
     close_confirmation.h
     file_open_queue.h
+    graphics_start_message.h
     hotkeys.h
     install_dialog.cpp
     install_dialog.h
@@ -256,6 +258,7 @@ add_executable(lichii
     multiplayer/moderation_dialog.cpp
     multiplayer/moderation_dialog.h
     multiplayer/moderation_dialog.ui
+    multiplayer/room_join.h
     multiplayer/state.cpp
     multiplayer/state.h
     multiplayer/validation.h

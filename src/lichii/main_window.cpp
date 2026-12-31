@@ -53,6 +53,7 @@
 #include "lichii/tools_dialog_layout.h"
 #include "lichii/game/game_list.h"
 #include "lichii/game/search_field.h"
+#include "lichii/graphics_start_message.h"
 #include "lichii/mod_store/mod_store_dialog.h"
 #include "lichii/nup_dialogs.h"
 #include "lichii/pc_trial.h"
@@ -260,6 +261,7 @@ static void KeepOnScreen(QWidget* window) {
 #endif
 
 // Core //
+#include "core/debugger/nx2_report_parts.h"
 #include "core/frontend/applets/general.h"
 #include "core/frontend/applets/mii_edit.h"
 #include "core/frontend/applets/software_keyboard.h"
@@ -302,6 +304,7 @@ static void KeepOnScreen(QWidget* window) {
 #include "video_core/gpu.h"
 #include "video_core/renderer_base.h"
 #include "video_core/shader_notify.h"
+#include "video_core/video_core.h"
 #ifdef HAS_DLSSG
 #include "video_core/vulkan_common/streamline.h"
 #include "video_core/vulkan_common/streamline_frame_gen.h"
@@ -1471,6 +1474,7 @@ void MainWindow::InitializeWidgets() {
                                         .help = ui->menu_Help,
                                         .big_picture = big_picture_action},
                                        content);
+    launcher->SetGameWindow(render_window);
     ui->horizontalLayout->addWidget(launcher);
     if (const auto* const news = bug_reporter->News()) {
         launcher->SetSettingsDot(news->HasUnseen());
@@ -1691,6 +1695,19 @@ void MainWindow::InitializeWidgets() {
         },
         all);
 
+#ifdef LICHII_ENABLE_VTX_HLE
+    graphics_path_action = quick_controls->addAction(QString{}, this, [this] {
+        if (boot_in_progress || vtx_hle_active.has_value() || PcTrial::SettingsLocked()) {
+            return;
+        }
+        auto& path = Settings::values.graphics_path;
+        path.SetValue(path.GetValue() == Settings::GraphicsPath::Hle
+                          ? Settings::GraphicsPath::Emulated
+                          : Settings::GraphicsPath::Hle);
+        OnSaveConfig();
+        UpdateAPIText();
+    });
+#endif
     auto* accuracy = make_submenu(quick_controls, tr("GPU accuracy"), u"gauge");
     gpu_accuracy_action = accuracy->menuAction();
     add_choices(
@@ -2036,6 +2053,9 @@ void MainWindow::InitializeWidgets() {
             graphics_menu->addMenu(menu);
         }
     }
+    if (graphics_path_action) {
+        graphics_menu->insertAction(accuracy->menuAction(), graphics_path_action);
+    }
     connect(graphics_menu, &QMenu::aboutToShow, this, &MainWindow::UpdateStatusButtons);
     running_title_bar->AddMenu(tr("Graphics"), graphics_menu);
     running_title_bar->AddMenu(tr("Audio"), audio);
@@ -2071,6 +2091,11 @@ void MainWindow::InitializeWidgets() {
                   {ui->action_Show_Performance_Overlay, "Toggle Performance Overlay"}});
     connect(ingame_bar, &Spotlight::InGameBar::ExpandRequested, ui->action_Show_Status_Bar,
             &QAction::trigger);
+    connect(ingame_bar, &Spotlight::InGameBar::ConsoleModeToggleRequested, this,
+            &MainWindow::OnToggleDockedMode);
+    connect(ingame_bar, &Spotlight::InGameBar::SpeedLimitToggleRequested, speed_limit_action,
+            &QAction::trigger);
+    ingame_bar->SetConsoleModeEnabled(!PcTrial::SettingsLocked());
     auto* shaders = ingame_bar->Shaders();
     connect(shaders, &Spotlight::ShaderChip::AboutToOpen, this, [shaders] {
         const u64 program = QtCommon::system->GetApplicationProcessProgramID();
@@ -2906,6 +2931,7 @@ void MainWindow::UpdateMenuState() {
     speed_limit_action->setEnabled(can_change_speed);
     turbo_action->setEnabled(can_change_speed);
     slow_action->setEnabled(can_change_speed);
+    UpdateSpeedStatus();
     ingame_menu_action->setEnabled(emulation_running);
 
     ui->action_Firmware_From_Folder->setEnabled(!emulation_running);
@@ -2917,7 +2943,8 @@ void MainWindow::UpdateMenuState() {
         action->setEnabled(is_firmware_available && !emulation_running);
     }
 
-    ui->action_Capture_Screenshot->setEnabled(emulation_running && !is_paused);
+    ui->action_Capture_Screenshot->setEnabled(emulation_running && !is_paused &&
+                                              !QtCommon::system->IsShuttingDown());
 
     if (emulation_running && is_paused) {
         ui->action_Pause->setText(tr("&Continue"));
@@ -3245,17 +3272,19 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
             break;
         case Core::SystemResultStatus::ErrorGetLoader:
             LOG_CRITICAL(Frontend, "Failed to obtain loader for {}!", filename.toStdString());
-            QMessageBox::critical(this, tr("Error while loading ROM!"),
-                                  tr("The ROM format is not supported."));
+            if (!QFileInfo{filename}.isReadable()) {
+                QMessageBox::critical(this, tr("Cannot read game"),
+                                      tr("Check that the file or folder exists and that you have "
+                                         "permission to read it.\n\n%1").arg(filename));
+            } else {
+                QMessageBox::critical(this, tr("Error while loading ROM!"),
+                                      tr("The ROM format is not supported."));
+            }
             break;
         case Core::SystemResultStatus::ErrorVideoCore:
             reason = "video_core";
-            QMessageBox::critical(
-                this, tr("An error occurred initializing the video core."),
-                tr("This is usually caused by outdated GPU drivers. "
-                   "Please see the log for more details. See: "
-                   "<a href='https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/HowToAccessLogs.md'>"
-                   "How to access log files</a>."));
+            QMessageBox::critical(this, tr("Lichii could not start graphics"),
+                                  GraphicsStartMessage(VideoCore::g_start_failure.vulkan_error));
             break;
         default:
             if (result > Core::SystemResultStatus::ErrorLoader) {
@@ -3490,6 +3519,14 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     if (boot_in_progress || close_pending || mod_store_open) {
         return;
     }
+    if (!filename.isEmpty() &&
+        !Common::FS::ValidatePath(std::filesystem::path{filename.toStdU16String()})) {
+        QMessageBox::warning(this, tr("Game path too long"),
+                             tr("Shorten the game's file or folder name, or move it closer to "
+                                "the root of the drive.\n\n%1")
+                                 .arg(filename));
+        return;
+    }
     // The game reads the users itself and would start over with a temporary one. Reading them here
     // lets a launch go ahead as soon as the file can be read again.
     if (!QtCommon::system->IsPoweredOn()) {
@@ -3688,6 +3725,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     }
     LOG_INFO(Frontend, "Core load completed: elapsed_ms={}", load_timer.elapsed());
 
+    vtx_hle_active = Core::Nx2Debug::VtxHleActive(QtCommon::system->Renderer());
     if (const auto reason = ConfigurationShared::NvnFallbackMessage(); !reason.isEmpty()) {
         Spotlight::StartupPrompt::Notify(this, Spotlight::StartupPrompt::Tone::Warning,
                                          tr("Using Emulated GPU instead"), reason);
@@ -3954,6 +3992,7 @@ bool MainWindow::OnShutdownBegin() {
     if (!emulation_running) {
         return false;
     }
+    ui->action_Capture_Screenshot->setEnabled(false);
 
     // Closing Lichii itself (e.g. Alt+F4) leaves from fullscreen; only Stop returns to the list.
     if ((ui->action_Fullscreen->isChecked() || ingame_fullscreen) && !close_pending) {
@@ -4214,6 +4253,7 @@ void MainWindow::OnEmulationStopped() {
     game_list->setEnabled(true);
 
     Settings::RestoreGlobalState(QtCommon::system->IsPoweredOn());
+    vtx_hle_active.reset();
     QtCommon::system->HIDCore().ReloadInputDevices();
     UpdateStatusButtons();
     LOG_INFO(Frontend, "Emulation cleanup completed");
@@ -5531,6 +5571,7 @@ void MainWindow::OnSaveConfig() {
 void MainWindow::ErrorDisplayDisplayError(QString error_code, QString error_text) {
     error_applet = new OverlayDialog(render_window, *QtCommon::system, error_code, error_text,
                                      QString{}, tr("OK"), Qt::AlignLeft | Qt::AlignVCenter);
+    error_applet->addAction(ui->action_Report_Bug);
     SCOPE_EXIT {
         error_applet->deleteLater();
         error_applet = nullptr;
@@ -8128,8 +8169,10 @@ void MainWindow::OnCreateHomeMenuApplicationMenuShortcut() {
 }
 
 void MainWindow::OnCaptureScreenshot() {
-    if (QtCommon::emu_thread == nullptr || !QtCommon::emu_thread->IsRunning())
+    if (!QtCommon::emu_thread || !QtCommon::emu_thread->IsRunning() ||
+        QtCommon::system->IsShuttingDown()) {
         return;
+    }
 
     const u64 title_id = QtCommon::system->GetApplicationProcessProgramID();
     const auto screenshot_path =
@@ -8684,8 +8727,10 @@ void MainWindow::UpdateStatusBar() {
     if (!fpsSuffix.isEmpty())
         fpsText = fpsText % QStringLiteral(" (%1)").arg(fpsSuffix);
 
-    QStringList status{fpsText, tr("Frame: %1 ms").arg(results.frametime * 1000.0, 0, 'f', 2),
+    const double frame_ms = results.frametime * 1000.0;
+    QStringList status{fpsText, Spotlight::InGameBar::FrameTimeDetail(frame_ms),
                        tr("Scale: %1×").arg(Settings::values.resolution_info.up_factor)};
+    status.removeAll(QString{});
     const bool limited = Settings::SpeedLimitEnabled();
     const auto speed_limit = Settings::SpeedLimit();
     if (!Settings::values.use_multi_core.GetValue()) {
@@ -8699,11 +8744,9 @@ void MainWindow::UpdateStatusBar() {
     }
     session_status_text = status.join(QStringLiteral(" · "));
     const bool at_target = limited && std::abs(results.emulation_speed * 100.0 - speed_limit) < 3.0;
-    ingame_bar->SetSpeedStatus(!limited           ? tr("Speed unlocked")
-                               : speed_limit != 100 ? tr("Speed %1%").arg(speed_limit)
-                                                    : QString{});
-    ingame_bar->SetStats(results.average_game_fps, frame_gen_fps, results.frametime * 1000.0,
-                         at_target, session_status_text);
+    UpdateSpeedStatus();
+    ingame_bar->SetStats(results.average_game_fps, frame_gen_fps, frame_ms, at_target,
+                         session_status_text);
     UpdateInGameGraphicsSummary();
 }
 
@@ -8811,8 +8854,17 @@ void MainWindow::UpdateAPIText() {
     const auto renderer_status_text = ConfigurationShared::TranslateMapText(
         translator, ConfigurationShared::renderer_backend_texts_map.find(api)->second);
     renderer_status_action->setText(tr("Renderer: %1").arg(renderer_status_text));
+    ConfigurationShared::GraphicsPathStatus path;
+    if (graphics_path_action) {
+        path = ConfigurationShared::GetGraphicsPathStatus(vtx_hle_active);
+        graphics_path_action->setText(tr("Graphics path: %1").arg(path.name));
+        graphics_path_action->setToolTip(path.tooltip);
+        graphics_path_action->setEnabled(!vtx_hle_active.has_value() && !PcTrial::SettingsLocked());
+        ingame_menu->SetGraphicsPath(path.name, path.tooltip);
+    }
     ingame_bar->SetConfiguration(renderer_status_text,
-                                 Settings::IsDockedMode() ? tr("Docked") : tr("Handheld"));
+                                 Settings::IsDockedMode() ? tr("Docked") : tr("Handheld"),
+                                 path.name, path.tooltip);
 }
 
 void MainWindow::UpdateFilterText() {
@@ -9182,6 +9234,16 @@ void MainWindow::SetFPSSuffix() {
         m_fpsSuffix = limited ? QString{} : tr("Unlocked");
         break;
     }
+    UpdateSpeedStatus();
+}
+
+void MainWindow::UpdateSpeedStatus() {
+    const bool limited = Settings::SpeedLimitEnabled();
+    const auto speed_limit = Settings::SpeedLimit();
+    ingame_bar->SetSpeedStatus(!limited             ? tr("Speed unlocked")
+                               : speed_limit != 100 ? tr("Speed %1%").arg(speed_limit)
+                                                    : QString{});
+    ingame_bar->SetSpeedLimit(limited, speed_limit_action->isEnabled());
 }
 
 bool MainWindow::ConfirmClose() {

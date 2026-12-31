@@ -12,6 +12,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -57,11 +58,14 @@
 #include "lichii/bootmanager.h"
 #include "lichii/bug_report_dialog.h"
 #include "lichii/bug_report_privacy_dialog.h"
+#include "lichii/graphics_start_message.h"
 #include "lichii/hotkeys.h"
 #include "lichii/multiplayer/host_room.h"
 #include "lichii/multiplayer/state.h"
+#include "lichii/sent_reports.h"
 #include "lichii/util/controller_navigation.h"
 #include "lichii/configuration/configure_audio.h"
+#include "lichii/configuration/configure_input_advanced.h"
 #include "lichii/configuration/configure_input_player.h"
 #include "lichii/configuration/configure_touch_from_button.h"
 #include "lichii/configuration/input_profiles.h"
@@ -83,8 +87,10 @@
 #include "lichii/spotlight/fullscreen_hint.h"
 #include "lichii/spotlight/quick_settings.h"
 #include "lichii/spotlight/settings_page.h"
+#include "lichii/spotlight/widgets.h"
 #include "network/network.h"
 #include "qt_common/config/qt_config.h"
+#include "qt_common/config/shared_translation.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
 #include "tests/qt_text_contrast.h"
@@ -365,6 +371,68 @@ private slots:
         QCOMPARE(label("buttonA"), QStringLiteral("C"));
         QCOMPARE(label("buttonHome"), QStringLiteral("[not set]"));
         QCOMPARE(label("buttonScreenshot"), QStringLiteral("[not set]"));
+    }
+
+    void MousePanningUsesPendingMouseMode_data() {
+        QTest::addColumn<bool>("pending_mouse");
+        QTest::newRow("disable emulated mouse") << false;
+        QTest::newRow("enable emulated mouse") << true;
+    }
+
+    void MousePanningUsesPendingMouseMode() {
+        QFETCH(bool, pending_mouse);
+        auto& values = Settings::values;
+        const auto players = values.players.GetValue();
+        const bool mouse = values.mouse_enabled.GetValue();
+        const bool panning = values.mouse_panning.GetValue();
+        InputCommon::InputSubsystem input;
+        input.Initialize();
+        SCOPE_EXIT {
+            input.Shutdown();
+            values.players.GetValue() = players;
+            values.mouse_enabled = mouse;
+            values.mouse_panning = panning;
+        };
+        values.mouse_enabled = !pending_mouse;
+        values.mouse_panning = false;
+        Core::System system;
+        InputProfiles profiles;
+        ConfigureInputAdvanced advanced(system.HIDCore());
+        ConfigureInputPlayer player(nullptr, 0, nullptr, &input, &profiles, system.HIDCore(), false);
+        player.BindMousePanning(advanced);
+        auto* toggle = advanced.findChild<QCheckBox*>(QStringLiteral("mouse_enabled"));
+        auto* configure = player.findChild<QPushButton*>(QStringLiteral("mousePanningButton"));
+        QVERIFY(toggle && configure);
+        toggle->click();
+        QCOMPARE(toggle->isChecked(), pending_mouse);
+        bool warned = false;
+        bool accepted = false;
+        QTimer::singleShot(0, &player, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            SCOPE_EXIT {
+                if (dialog->isVisible()) {
+                    dialog->reject();
+                }
+            };
+            auto* enable = dialog->findChild<QAbstractButton*>(QStringLiteral("enable"));
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(enable && buttons);
+            enable->click();
+            QTimer::singleShot(0, dialog, [&] {
+                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                    warned = true;
+                    box->accept();
+                }
+            });
+            buttons->button(QDialogButtonBox::Save)->click();
+            accepted = dialog->result() == QDialog::Accepted;
+        });
+        configure->click();
+        QCOMPARE(warned, pending_mouse);
+        QCOMPARE(accepted, !pending_mouse);
+        QCOMPARE(values.mouse_panning.GetValue(), !pending_mouse);
+        QCOMPARE(values.mouse_enabled.GetValue(), !pending_mouse);
     }
 
     void BigPictureDefaults() {
@@ -848,6 +916,134 @@ private slots:
     }
 #endif
 
+#ifdef LICHII_ENABLE_VTX_HLE
+    void GraphicsPathRows_data() {
+        QTest::addColumn<bool>("per_game");
+        QTest::newRow("global") << false;
+        QTest::newRow("per game") << true;
+    }
+
+    void GraphicsPathRows() {
+        QFETCH(bool, per_game);
+        using Settings::GraphicsPath;
+        using Spotlight::SettingsPage;
+        auto& path = Settings::values.graphics_path;
+        const auto original = path.GetValue(true);
+        SCOPE_EXIT {
+            path.SetGlobal(true);
+            path.SetValue(original);
+            Settings::SetConfiguringGlobal(true);
+        };
+        path.SetGlobal(true);
+        path.SetValue(GraphicsPath::Emulated);
+        Settings::SetConfiguringGlobal(!per_game);
+        QWidget source;
+        ConfigurationShared::Builder builder(&source, true);
+        std::vector<std::function<void(bool)>> apply;
+        auto* editor = builder.BuildWidget(&path, apply);
+        QVERIFY(editor && editor->combobox);
+        (new QVBoxLayout(&source))->addWidget(editor);
+        SettingsPage page(nullptr, per_game);
+        const int quick = page.AddQuickCategory();
+        const int graphics = page.AddCategory(QStringLiteral("Graphics"), {}, {}, {});
+        Spotlight::AddQuickSettings(&page, quick, &source, &source, &source, false, [] {}, [] {});
+        page.SetAdvancedSections(graphics, {{{}, {}, {QStringLiteral("graphics_path")},
+                                             QStringLiteral("Picture")}});
+        page.AddPage(graphics, &source, QStringLiteral("Picture"));
+        page.SetCategory(quick);
+        page.show();
+        auto* buttons = page.CurrentPanel()->findChild<Spotlight::SegmentedControl*>();
+        QVERIFY(buttons);
+        const int nvn = editor->combobox->findData(static_cast<u32>(GraphicsPath::Hle));
+        const int gpu = editor->combobox->findData(static_cast<u32>(GraphicsPath::Emulated));
+        QCOMPARE(buttons->CurrentIndex(), gpu);
+        buttons->SetCurrentIndex(nvn);
+        page.SetCategory(graphics);
+        auto* combo = page.CurrentPanel()->findChild<QComboBox*>();
+        QVERIFY(combo && combo != editor->combobox);
+        QCOMPARE(combo->currentIndex(), nvn);
+        SettingsPage::SetComboIndex(combo, gpu);
+        QCOMPARE(buttons->CurrentIndex(), gpu);
+        QCOMPARE(path.GetValue(), GraphicsPath::Emulated);
+        SettingsPage::SetComboIndex(combo, nvn);
+        QCOMPARE(buttons->CurrentIndex(), nvn);
+        QCOMPARE(path.GetValue(), GraphicsPath::Emulated);
+        auto* search = page.findChild<QLineEdit*>();
+        QVERIFY(search);
+        search->setText(QStringLiteral("nvn"));
+        QVERIFY(combo->isVisible());
+        QVERIFY(!buttons->isVisible());
+        search->clear();
+        for (const auto& save : apply) {
+            save(false);
+        }
+        QCOMPARE(path.GetValue(), GraphicsPath::Hle);
+        if (per_game) {
+            QCOMPARE(path.GetValue(true), GraphicsPath::Emulated);
+            page.SetCategory(quick);
+            auto* reset =
+                page.CurrentPanel()->findChild<QAbstractButton*>(QStringLiteral("overrideReset"));
+            QVERIFY(reset);
+            reset->click();
+            QCOMPARE(combo->currentIndex(), gpu);
+            QCOMPARE(buttons->CurrentIndex(), gpu);
+            for (const auto& save : apply) {
+                save(false);
+            }
+            QVERIFY(path.UsingGlobal());
+        }
+    }
+
+    void GraphicsPathStatus() {
+        using ConfigurationShared::GetGraphicsPathStatus;
+        using Settings::GraphicsPath;
+        auto& path = Settings::values.graphics_path;
+        const auto original = path.GetValue(true);
+        const bool switch2 = Settings::CurrentProgramIsSwitch2();
+        const auto fallback = Settings::GetNvnFallbackReason();
+        const auto environment = qgetenv("EDEN_NX2_NVN_HLE");
+        SCOPE_EXIT {
+            path.SetGlobal(true);
+            path.SetValue(original);
+            Settings::SetCurrentProgramIsSwitch2(switch2);
+            Settings::SetNvnFallbackReason(fallback);
+            if (environment.isNull()) {
+                qunsetenv("EDEN_NX2_NVN_HLE");
+            } else {
+                qputenv("EDEN_NX2_NVN_HLE", environment);
+            }
+        };
+        qunsetenv("EDEN_NX2_NVN_HLE");
+        Settings::SetNvnFallbackReason({});
+        Settings::SetCurrentProgramIsSwitch2(true);
+        path.SetGlobal(true);
+        path.SetValue(GraphicsPath::Emulated);
+        QCOMPARE(GetGraphicsPathStatus(std::nullopt).name, QStringLiteral("Emulated GPU"));
+        QCOMPARE(GetGraphicsPathStatus(false).name, QStringLiteral("Emulated GPU"));
+        qputenv("EDEN_NX2_NVN_HLE", "1");
+        const auto forced = GetGraphicsPathStatus(true);
+        QCOMPARE(forced.name, QStringLiteral("NVN"));
+        QVERIFY(forced.tooltip.contains(QStringLiteral("EDEN_NX2_NVN_HLE=1")));
+        qunsetenv("EDEN_NX2_NVN_HLE");
+        path.SetGlobal(false);
+        path.SetValue(GraphicsPath::Hle);
+        QCOMPARE(GetGraphicsPathStatus(std::nullopt).name, QStringLiteral("Emulated GPU"));
+        QCOMPARE(GetGraphicsPathStatus(true).name, QStringLiteral("NVN"));
+        Settings::SetCurrentProgramIsSwitch2(false);
+        const auto unsupported = GetGraphicsPathStatus(false);
+        QCOMPARE(unsupported.name, QStringLiteral("Emulated GPU"));
+        QVERIFY(unsupported.tooltip.contains(QStringLiteral("Switch 2")));
+        Settings::SetCurrentProgramIsSwitch2(true);
+        Settings::SetNvnFallbackReason("This game has no supported NVN graphics entry point.");
+        QVERIFY(GetGraphicsPathStatus(false).tooltip.contains(QStringLiteral("entry point")));
+        qputenv("EDEN_NX2_NVN_HLE", "0");
+        QVERIFY(GetGraphicsPathStatus(false).tooltip.contains(QStringLiteral("EDEN_NX2_NVN_HLE=0")));
+        path.SetGlobal(true);
+        path.SetValue(GraphicsPath::Hle);
+        QCOMPARE(GetGraphicsPathStatus(std::nullopt).name, QStringLiteral("NVN"));
+    }
+#endif
+
     void PresetsAndInheritance() {
         Settings::SetConfiguringGlobal(false);
         QWidget source;
@@ -1013,7 +1209,8 @@ private slots:
 
         Core::System system;
         QWidget parent;
-        HostRoomWindow window(&parent, &library, nullptr, system);
+        Multiplayer::RoomJoin room_join;
+        HostRoomWindow window(&parent, &library, nullptr, system, room_join);
         auto* port = window.findChild<QLineEdit*>(QStringLiteral("port"));
         auto* host = window.findChild<QPushButton*>(QStringLiteral("host"));
         QVERIFY(port && host);
@@ -1518,6 +1715,59 @@ private slots:
         }
     }
 
+    void GraphicsStartGuidance() {
+        const auto check = [](std::string_view error, const QString& advice) {
+            const QString text = GraphicsStartMessage(error);
+            QVERIFY(text.contains(advice));
+            QVERIFY(text.contains(QString::fromUtf8(error)));
+            QVERIFY(text.contains(QStringLiteral("Log Folder")));
+            QVERIFY(!text.contains(QStringLiteral("outdated")));
+        };
+        check("VK_ERROR_OUT_OF_DEVICE_MEMORY", QStringLiteral("graphics memory"));
+        check("VK_ERROR_OUT_OF_HOST_MEMORY", QStringLiteral("system memory"));
+        check("VK_ERROR_FEATURE_NOT_PRESENT", QStringLiteral("Vulkan feature"));
+        check("VK_ERROR_EXTENSION_NOT_PRESENT", QStringLiteral("Vulkan extension"));
+        check("VK_ERROR_INCOMPATIBLE_DRIVER", QStringLiteral("compatible Vulkan driver"));
+        for (const auto error : {"VK_ERROR_INITIALIZATION_FAILED", "VK_ERROR_OUT_OF_DATE_KHR", ""}) {
+            check(error, QStringLiteral("Log Folder"));
+            QVERIFY(!GraphicsStartMessage(error).contains(QStringLiteral("driver")));
+        }
+    }
+
+    void BugReportOverGameError() {
+        QWidget window;
+        window.resize(900, 700);
+        QWidget game(&window);
+        game.resize(window.size());
+        window.show();
+        QDialog error(&game);
+        error.setWindowModality(Qt::WindowModal);
+        error.show();
+        QTRY_COMPARE(QApplication::activeModalWidget(), &error);
+
+        QPointer<BugReportDialog> panel = new BugReportDialog({.game = true}, &game, &window);
+        panel->Present();
+        auto* const description = panel->findChild<QLineEdit*>();
+        QVERIFY(description);
+        description->setFocus();
+        QTRY_VERIFY(panel->isActiveWindow());
+        QTest::keyClick(panel->windowHandle(), Qt::Key_A);
+        QCOMPARE(description->text(), QStringLiteral("a"));
+        panel->reject();
+        QTRY_VERIFY(!panel);
+        QCOMPARE(QApplication::activeModalWidget(), &error);
+        error.accept();
+
+        panel = new BugReportDialog({.game = true}, &game, &window);
+        panel->Present();
+        QCOMPARE(panel->windowModality(), Qt::NonModal);
+        error.show();
+        QTRY_COMPARE(QApplication::activeModalWidget(), &error);
+        panel->Present();
+        QTRY_COMPARE(QApplication::activeModalWidget(), panel.data());
+        panel->reject();
+    }
+
     void BugReportPrivacyFromPanelAndSettings() {
         const auto shown = [](QWidget& parent) {
             const auto open = parent.findChildren<BugReportPrivacyDialog*>();
@@ -1582,6 +1832,52 @@ private slots:
         QTRY_VERIFY((read = FindButton(page, QStringLiteral("Read"))));
         read->click();
         QVERIFY(shown(page));
+    }
+
+    void GraphicsQueryTimeout() {
+        const auto check = [](const char* where, const char* code, const QString& summary,
+                              const QString& problem) {
+            BugReports::SentReport report;
+            report.automatic = {{"kind", "device_lost"},
+                                {"failure", {{"where", where}, {"code", code}}}};
+            QCOMPARE(ReportText::What(report), summary);
+            AutomaticReportView view(report.automatic, {}, {}, nullptr);
+            QVERIFY(std::ranges::any_of(view.findChildren<QLabel*>(), [&](const auto* label) {
+                return label->text() == problem;
+            }));
+        };
+        for (const char* where : {"vk_present_manager.cpp", "vk_query_cache.cpp"}) {
+            check(where, "", QStringLiteral("Graphics driver stopped"),
+                  QStringLiteral("The graphics driver stopped working"));
+        }
+        check("vk_query_cache.cpp", "queries_missing", QStringLiteral("Graphics query timed out"),
+              QStringLiteral("Lichii timed out waiting for graphics query results"));
+    }
+
+    void MemoryRequestFailed() {
+        const auto check = [](const nlohmann::json& memory, const QString& problem) {
+            BugReports::SentReport report;
+            report.automatic = {{"kind", "out_of_memory"}};
+            if (!memory.empty()) {
+                report.automatic["memory"] = memory;
+            }
+            QCOMPARE(ReportText::What(report), problem);
+            AutomaticReportView view(report.automatic, {}, {}, nullptr);
+            QVERIFY(std::ranges::any_of(view.findChildren<QLabel*>(), [&](const auto* label) {
+                return label->text() == problem;
+            }));
+        };
+        check({{"refused_pc_kib", 1024},
+               {"graphics_used_mib", 4100},
+               {"graphics_available_mib", 4096}},
+              QStringLiteral("PC memory request failed"));
+        check({{"refused_graphics_kib", 1024}, {"pc_left_mib", 0}},
+              QStringLiteral("Graphics memory request failed"));
+        check({{"refused_pc_kib", 64}, {"refused_graphics_kib", 1024}},
+              QStringLiteral("Memory request failed"));
+        check({{"graphics_used_mib", 4096}, {"graphics_available_mib", 4096}},
+              QStringLiteral("Memory request failed"));
+        check({}, QStringLiteral("Memory request failed"));
     }
 
     // A player who said yes earlier is told what reports have now, on the card or in Big Picture.
