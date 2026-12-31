@@ -1687,7 +1687,8 @@ private slots:
         QSKIP("NVIDIA DLSS on Linux only");
 #else
         using namespace Common::FS;
-        QTemporaryDir temp;
+        // Not the inherited one, whose path may have letters outside ASCII.
+        QTemporaryDir temp{QStringLiteral("/tmp/lichii-dlss-XXXXXX")};
         QVERIFY(temp.isValid());
         const auto old_folder = GetEdenPath(EdenPath::StreamlineDir);
         std::filesystem::create_directories(old_folder);

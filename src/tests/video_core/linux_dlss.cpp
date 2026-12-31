@@ -110,6 +110,8 @@ private:
     Environment no_inherited_folder{"EDEN_STREAMLINE_DIR"};
     Environment no_inherited_hdr{"EDEN_NX2_DLSS_HDR"};
     Environment no_inherited_exposure{"EDEN_NX2_DLSS_AUTO_EXPOSURE"};
+    // NVIDIA's driver can't open a folder whose path has letters outside ASCII.
+    Environment ascii_temporary_folder{"TMPDIR", "/tmp"};
     Tests::TempDir folder{"lichii-dlss"};
     std::filesystem::path previous_folder = Common::FS::GetEdenPath(EdenPath::StreamlineDir);
 };
