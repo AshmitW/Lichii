@@ -148,10 +148,11 @@ void NvidiaDlssPanel::Refresh() {
             ready
                 ? Tr("Found DLSS %1. NVIDIA's driver starts it with the game, and the log says "
                      "why if it can't. DLSS and the settings below apply only when a game uses "
-                     "its own DLSS. While DLSS runs, the status bar shows DLSS, its mode and its "
-                     "preset.")
+                     "its own DLSS, and in The Legend of Zelda: Ocarina of Time. While DLSS runs, "
+                     "the status bar shows DLSS, its mode and its preset.")
                       .arg(QString::fromStdString(files.model_version))
-                : Tr("One file needed: NVIDIA DLSS (%1). Until then, games use AMD FSR 3.1.")
+                : Tr("One file needed: NVIDIA DLSS (%1). Until then, games use AMD FSR 3.1 "
+                     "or their own upscaler.")
                       .arg(QString::fromLatin1(MODEL_FILE));
         status->SetMessage(
             ready ? Tr("Installed · DLSS file found") : Tr("NVIDIA DLSS file missing."),
