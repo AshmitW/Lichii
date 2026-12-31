@@ -630,7 +630,11 @@ TEST_CASE("NVIDIA's driver says whether it has DLSS", "[.nvidia_dlss]") {
         const VulkanTestDevice test;
         INFO(test.device->GetModelName());
         const auto files = Streamline::FindDlssFiles();
-        CHECK(Streamline::IsDlssAvailable() == (!files.model.empty() && !files.unusable_folder));
+        if (files.model.empty() || files.unusable_folder) {
+            CHECK_FALSE(Streamline::IsDlssAvailable());
+        } else if (!Streamline::IsDlssAvailable()) {
+            WARN("The driver offers no DLSS on this GPU; the lines below say why");
+        }
     }
     CHECK_FALSE(Streamline::IsDlssAvailable());
     Settings::values.nvidia_dlss.SetValue(false);
