@@ -83,6 +83,8 @@ describe("words", () => {
     const stable = { tag: "build-780", date: "2026-12-24T01:00:00Z" };
     const fixed = { status: "should_be_fixed", nightly };
     assert.equal(read({ status: "received" }), "Received / Nobody has looked at it yet");
+    assert.equal(read({ status: "received", answer: "Which mod do you use?" }), "Answered");
+    assert.equal(read({ status: "in_progress", answer: "Which mod do you use?" }), "In progress / Someone is working on it");
     assert.equal(read({ status: "should_be_fixed" }), "Should be fixed in the next nightly / Not out yet");
     assert.equal(read(fixed), "Should be fixed in nightly 4 Dec / You have an older nightly");
     assert.equal(read(fixed, "stable"), "Should be fixed in the next release / Not out yet");
@@ -193,7 +195,7 @@ describe("dashboard with sample reports", () => {
       await page.getByRole("menuitemradio", { name: to }).click();
     };
     await button(page, "Status: New").click();
-    assert.equal(await page.getByRole("menuitemradio", { checked: true }).textContent(), "NewPlayers read: Received");
+    assert.equal(await page.getByRole("menuitemradio", { checked: true }).textContent(), "NewPlayers read: Received. With an answer: Answered");
     await audit(page);
     await page.keyboard.press("Escape");
     await status("New", "In progress");
@@ -216,6 +218,12 @@ describe("dashboard with sample reports", () => {
 
     await status("Fixed in build-740", "New");
     await page.getByText("Marked as new").waitFor();
+    await page.getByText("Players read “Received. Nobody has looked at it yet.”").waitFor();
+    await patch(server, `/problems/${id}`, { answer: "Which mod do you use?" });
+    await page.reload();
+    await page.getByText("Players read “Answered”").waitFor();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/answered-new.png` });
+    await patch(server, `/problems/${id}`, { answer: "" });
     await done();
   });
 
@@ -586,7 +594,7 @@ describe("automatic reports", () => {
     };
     crash = await send({});
     launch = await send({ kind: "launch_failed", state: "loading", failure: { code: "video_core", where: "", thread: "", frames: [] }, settings: {}, graphics_start: { error: "VK_ERROR_INITIALIZATION_FAILED", cards: 0 } });
-    memory = await send({ kind: "out_of_memory", memory: { pc_limit_mib: 46080, pc_left_mib: 430, pc_lichii_mib: 26624, graphics_used_mib: 7801, graphics_available_mib: 8064, refused_graphics_kib: 65536 } });
+    memory = await send({ kind: "out_of_memory", memory: { pc_limit_mib: 46080, pc_left_mib: 430, pc_lichii_mib: 26624, guest_memory_committed_mib: 10240, graphics_used_mib: 7801, graphics_available_mib: 8064, refused_graphics_kib: 65536 } });
   });
   after(() => server?.stop());
 
@@ -626,7 +634,7 @@ describe("automatic reports", () => {
     const { problem } = await api(server, `/reports/${memory}`);
     const { problem: unstarted } = await api(server, `/reports/${launch}`);
     const { problem: plain } = await api(server, `/reports/${crash}`);
-    const full = ["PC memory430.0 MiB left45.0 GiB limit, Lichii used 26.0 GiB", "Graphics memory7.6 GiB usedLichii may use 7.9 GiB", "Refused request64.0 MiB of graphics memory"];
+    const full = ["PC memory430.0 MiB left45.0 GiB limit, Lichii used 26.0 GiB, 10.0 GiB guest committed", "Graphics memory7.6 GiB usedLichii may use 7.9 GiB", "Refused request64.0 MiB of graphics memory"];
     const noStart = ["Graphics startVK_ERROR_INITIALIZATION_FAILED0 graphics cards found"];
     for (const [path, want] of [[`/reports/${memory}`, full], [`/problems/${problem.id}`, full], [`/reports/${launch}`, noStart], [`/problems/${unstarted.id}`, noStart], [`/reports/${crash}`, []], [`/problems/${plain.id}`, []]]) {
       for (const viewport of [DESKTOP, PHONE]) {
